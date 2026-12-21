@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("TaskbarPals")]
 [assembly: AssemblyProduct("TaskbarPals")]
-[assembly: AssemblyVersion("1.1.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
+[assembly: AssemblyVersion("1.2.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
 
 enum Act { Idle, Walk, Run, Sit, Sleep, Eat, Happy }
 
@@ -100,7 +100,7 @@ class App : ApplicationContext
         AdvView.Menu = () => { Build(null); menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight); Native.SetForegroundWindow(menu.Handle); };
         tray.Visible = true;
         menu.Opening += (s, e) => { if (menuFor == null && !houseMenu) Build(null); e.Cancel = false; };
-        menu.Closed += (s, e) => { menuFor = null; houseMenu = false; };
+        menu.Closed += (s, e) => { menuFor = null; houseMenu = false; tick = 5; };      // tick 5: gleich im naechsten Takt alles wieder nach vorn
         timer.Interval = 33; timer.Tick += (s, e) => Step(); timer.Start();
         Updater.Cleanup();
         var soon = new System.Windows.Forms.Timer { Interval = 20000 };      // kurz nach dem Start still nach Updates schauen
@@ -116,6 +116,18 @@ class App : ApplicationContext
         return Math.Max(1, Math.Min(max, size == 0 ? (int)Math.Round(h / 20.0) : size == 1 ? h / 24 : max));
     }
 
+    // Offenes Menue samt aufgeklappter Untermenues wieder ganz nach oben, nachdem die Tiere hochgeholt wurden
+    static void OnTop(ToolStripDropDown d)
+    {
+        if (d == null || !d.Visible) return;
+        Native.SetWindowPos(d.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10);
+        foreach (ToolStripItem i in d.Items)
+        {
+            var m = i as ToolStripDropDownItem;
+            if (m != null && m.HasDropDownItems && m.DropDown.Visible) OnTop(m.DropDown);
+        }
+    }
+
     // ---------- Simulation ----------
     void Step()
     {
@@ -124,6 +136,7 @@ class App : ApplicationContext
         if ((saveIn -= dt) < 0) { saveIn = 60; Save(); }
         StepAdventure();
         bool home = visible && !viewAdv;
+        bool raise = tick % 6 == 0;       // regelmaessig wieder ueber die Taskleiste holen, auch waehrend ein Menue offen ist
         if (visible)
         {
             int s = Scale();
@@ -136,10 +149,10 @@ class App : ApplicationContext
         if (!home) { Scene.Hide(); Farm.Hide(); }
         foreach (var p in pets) p.Win.SetShown(home && p.Home == 0);
         foreach (var i in items) i.Win.SetShown(home);
-        if (visible && viewAdv) AdvView.Draw(adv, Scale(), tick % 6 == 0 && !menu.Visible); else AdvView.Hide();
+        if (visible && viewAdv) AdvView.Draw(adv, Scale(), raise); else AdvView.Hide();
         BattlePanel.Update(adv, visible && viewAdv && !menu.Visible, AdvView.HeroScreenX(Scale()));
         if (home && adv != null) AdvView.DrawSign(Scale(), false, adv.Paused); else AdvView.HideSign();
-        if (home && tick % 6 == 0 && !menu.Visible)      // Windows holt die Leiste beim Anklicken nach vorn
+        if (home && raise)      // Windows holt die Leiste beim Anklicken nach vorn, auch bei jedem Rechtsklick
         {
             foreach (var p in pets) p.Win.Raise();
             foreach (var i in items) i.Win.Raise();
@@ -151,9 +164,10 @@ class App : ApplicationContext
             // unter ein verstecktes Fenster gelegt, wuerden Haus und Wiese hinter der Taskleiste verschwinden.
             var anchor = pets.FirstOrDefault(p => p.Home == 0);
             var lowest = anchor != null ? anchor.Win.Handle : items.Count > 0 ? items[0].Win.Handle : IntPtr.Zero;
-            Scene.Draw(dt, Scale(), lowest, tick % 6 == 0 && !menu.Visible);
-            Farm.Draw(Scale(), Inside, Population, dt, lowest, tick % 6 == 0 && !menu.Visible);       // vor der Landschaft, hinter den Tieren
+            Scene.Draw(dt, Scale(), lowest, raise);
+            Farm.Draw(Scale(), Inside, Population, dt, lowest, raise);       // vor der Landschaft, hinter den Tieren
         }
+        if (raise && menu.Visible) OnTop(menu);      // das Menue selbst bleibt ueber allem
     }
 
     // ---------- Abenteuer ----------
