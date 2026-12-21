@@ -28,19 +28,20 @@ static class AdvForms
     }
 
     // Auswahl von Gruppe und Auftrag. false = abgebrochen
-    public static bool Choose(List<Pet> pets, out List<Pet> team, out QuestDef quest)
+    public static bool Choose(List<Pet> pets, ref bool manual, out List<Pet> team, out QuestDef quest)
     {
         team = null; quest = null;
-        using (var f = Window("Auf ins Abenteuer", 440, 470))
+        using (var f = Window("Auf ins Abenteuer", 440, 500))
         {
             var info = new Label { Left = 12, Top = 10, Width = 416, Height = 20, Text = "Wähle 1 bis 4 erwachsene Tiere:" };
             var list = List("Name", 170, "Art", 120, "Stufe", 90); list.CheckBoxes = true; list.SetBounds(12, 32, 416, 250);
-            foreach (var p in pets.OrderByDescending(x => x.Level)) Row(list, App.Portrait(p.Look), p.Name, p.Kind.Title, p.Level.ToString()).Tag = p;
+            foreach (var p in pets.OrderByDescending(x => x.Level)) Row(list, App.Portrait(p.Look, p.Gear), p.Name, p.Kind.Title, p.Level.ToString()).Tag = p;
             var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 12, Top = 294, Width = 416 };
             foreach (var q in QuestDef.All) combo.Items.Add(q.Title + (q.Minutes == 0 ? " (bis zum Heimrufen)" : q.Minutes < 120 ? " (etwa " + q.Minutes + " Minuten)" : " (etwa " + q.Minutes / 60 + " Stunden)"));
             var text = new Label { Left = 12, Top = 326, Width = 416, Height = 88 };
-            var go = new Button { Text = "Los geht's!", DialogResult = DialogResult.OK, Left = 232, Top = 428, Width = 96, Height = 28, Enabled = false };
-            var no = new Button { Text = "Abbrechen", DialogResult = DialogResult.Cancel, Left = 334, Top = 428, Width = 94, Height = 28 };
+            var self = new CheckBox { Left = 12, Top = 420, Width = 416, Height = 24, Checked = manual, Text = "Kämpfe selbst steuern (rundenbasiert, du wählst die Attacken)" };
+            var go = new Button { Text = "Los geht's!", DialogResult = DialogResult.OK, Left = 232, Top = 458, Width = 96, Height = 28, Enabled = false };
+            var no = new Button { Text = "Abbrechen", DialogResult = DialogResult.Cancel, Left = 334, Top = 458, Width = 94, Height = 28 };
             Action check = () =>
             {
                 var q = QuestDef.All[Math.Max(0, combo.SelectedIndex)];
@@ -51,9 +52,10 @@ static class AdvForms
             list.ItemCheck += (s, e) => { if (e.NewValue == CheckState.Checked && list.CheckedItems.Count >= 4) e.NewValue = CheckState.Unchecked; };
             list.ItemChecked += (s, e) => check();
             combo.SelectedIndexChanged += (s, e) => check();
-            f.Controls.AddRange(new Control[] { info, list, combo, text, go, no }); f.AcceptButton = go; f.CancelButton = no;
+            f.Controls.AddRange(new Control[] { info, list, combo, text, self, go, no }); f.AcceptButton = go; f.CancelButton = no;
             combo.SelectedIndex = 0;
             if (f.ShowDialog() != DialogResult.OK) return false;
+            manual = self.Checked;
             team = list.CheckedItems.Cast<ListViewItem>().Select(r => (Pet)r.Tag).Take(4).ToList();
             quest = QuestDef.All[combo.SelectedIndex];
             return team.Count > 0;
@@ -64,7 +66,7 @@ static class AdvForms
     public static void Book(IEnumerable<Pet> home, Adventure adv)
     {
         if (book != null) book.Close();
-        var f = book = Window("Abenteuerbuch", 620, 460);
+        var f = book = Window("Abenteuerbuch", 760, 480);
         f.FormClosed += (s, e) => { if (book == f) book = null; f.Dispose(); };
         var tabs = new TabControl { Dock = DockStyle.Fill };
         Action<string, Control> page = (title, c) => { var t = new TabPage(title); c.Dock = DockStyle.Fill; t.Controls.Add(c); tabs.TabPages.Add(t); };
@@ -72,7 +74,7 @@ static class AdvForms
         var team = List("Name", 170, "Art", 110, "Stufe", 60, "Erfahrung", 110, "Wo", 120);
         var away = adv == null ? new List<Pet>() : adv.Party;
         foreach (var p in away.Concat(home.Where(x => x.Alive)).OrderByDescending(x => x.Level))
-            Row(team, App.Portrait(p.Look), p.Name, p.Kind.Title, p.Level.ToString(), (int)p.Xp + " / " + (int)Adventure.Need(p.Level), away.Contains(p) ? "auf Abenteuer" : "zu Hause");
+            Row(team, App.Portrait(p.Look, p.Gear), p.Name, p.Kind.Title, p.Level.ToString(), (int)p.Xp + " / " + (int)Adventure.Need(p.Level), away.Contains(p) ? "auf Abenteuer" : p.Home > 0 ? "im Haus" : "zu Hause");
         page("Tiere", team);
 
         var food = List("Essen", 170, "Vorrat", 60, "Fundort", 120, "Wirkung zu Hause", 220);
@@ -92,6 +94,17 @@ static class AdvForms
             if (n == 0) r.ForeColor = Color.Gray;
         }
         page("Schätze (" + ItemDef.All.Count(d => Bag.Count(Bag.Items, d.Id) > 0) + " von " + ItemDef.All.Count + ")", items);
+
+        var gear = List("Ausrüstung", 170, "Platz", 70, "Seltenheit", 90, "Anzahl", 55, "Wirkung", 130, "Getragen von", 110);
+        var all = away.Concat(home).ToList();
+        foreach (var d in GearDef.All)
+        {
+            int n = Bag.Count(Bag.Gear, d.Id); var test = new string[4]; test[d.Slot] = d.Id;
+            var r = Row(gear, n > 0 ? App.Portrait(Species.Find("cat"), test) : null, n > 0 ? d.Title : "???", GearDef.Slots[d.Slot], ItemDef.Ranks[d.Rare], n > 0 ? n.ToString() : "–",
+                n > 0 ? d.Effect : "noch nicht gefunden", string.Join(", ", all.Where(p => p.Gear.Contains(d.Id)).Select(p => p.Name)));
+            if (n == 0) r.ForeColor = Color.Gray;
+        }
+        page("Ausrüstung (" + GearDef.All.Count(d => Bag.Count(Bag.Gear, d.Id) > 0) + " von " + GearDef.All.Count + ")", gear);
 
         var log = new ListBox { IntegralHeight = false, HorizontalScrollbar = true };
         foreach (var l in Enumerable.Reverse(Adventure.Log)) log.Items.Add(l);

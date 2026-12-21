@@ -96,12 +96,12 @@ static class AdvView
         return bmp;
     }
 
-    static Bitmap Sprite(Species k, int s, int h, int dir, int frame, bool moving, bool lying, bool shut, char emote)
+    static Bitmap Sprite(Species k, int s, int h, int dir, int frame, bool moving, bool lying, bool shut, char emote, string[] gear, bool air = false, int lift = 0)
     {
-        string key = string.Join(",", k.Id, s, h, dir, frame, moving, lying, shut, emote); Bitmap b;
+        string key = string.Join(",", k.Id, s, h, dir, frame, moving, lying, shut, emote, air, lift, gear == null ? "" : string.Join("|", gear)); Bitmap b;
         if (sprites.TryGetValue(key, out b)) return b;
-        if (sprites.Count > 400) { foreach (var x in sprites.Values) x.Dispose(); sprites.Clear(); }
-        return sprites[key] = Art.ToBitmap(Art.Pet(k, h / s, dir, frame, moving, lying, shut, false, 0, emote), s, h);
+        if (sprites.Count > 600) { foreach (var x in sprites.Values) x.Dispose(); sprites.Clear(); }
+        return sprites[key] = Art.ToBitmap(Art.Pet(k, h / s, dir, frame, moving, lying, shut, false, Math.Max(0, Math.Min(lift, h / s - 14)), emote, air, gear), s, h);
     }
 
     static void Text(Graphics g, string t, float x, float y, Color c)
@@ -129,9 +129,12 @@ static class AdvView
             }
     }
 
+    static int Lead(int w, int s) { return Math.Max(100 * s, (int)(w * .42)); }
+    public static int HeroScreenX(int s) { var f = Taskbar.Free; return f.Left + Lead(f.Width, s); }
+
     static Bitmap Render(Adventure a, Rectangle free, int s)
     {
-        int h = free.Height, rows = h / s, w = free.Width, lead = Math.Max(100 * s, (int)(w * .42));
+        int h = free.Height, rows = h / s, w = free.Width, lead = Lead(w, s);
         string ck = a.Seed + "," + s + "," + h;
         if (ck != chunkKey) { foreach (var b in chunks.Values) b.Dispose(); chunks.Clear(); chunkKey = ck; }
         var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
@@ -150,15 +153,16 @@ static class AdvView
             {
                 int ex = (int)(e.X * s) - left; if (ex < -60 * s || ex > w + 40 * s) continue;
                 if (e.Kind == 'o' && !e.Over) StampArt(g, e.Food.Art, ex - 12 * s, h - s, s, 0);
-                if (e.Kind == 'i') { if (!e.Over) StampArt(g, Chest, ex - 12 * s, h - s, s, 0); else if (a.Now == e) StampArt(g, Gem, ex - 11 * s, h - 3 * s, s, ItemDef.Colors[e.Loot.Rare]); }
+                if (e.Kind == 'i') { if (!e.Over) StampArt(g, Chest, ex - 12 * s, h - s, s, 0); else if (a.Now == e) StampArt(g, Gem, ex - 11 * s, h - 3 * s, s, ItemDef.Colors[e.Rare]); }
                 for (int i = 0; i < e.Who.Count; i++)
                 {
                     var f = e.Who[i]; bool foe = e.Kind != 'f', down = foe && f.Hp <= 0;
                     if (down && f.HitT < -1) continue;
                     int fs = f.Boss && h / (s + 1) >= 14 ? s + 1 : s;
                     int x = ex + i * 20 * s - (f.LungeT > 0 ? (int)(Math.Sin(f.LungeT / .3 * Math.PI) * 7) * s : 0) + (f.HitT > 0 ? s : 0);
-                    char em = e.Kind == 'f' ? (e.Met ? 'h' : ' ') : a.Now == e || down ? ' ' : '!';
-                    g.DrawImage(Sprite(f.Look, fs, h, -1, (int)(a.T * 2) % 4, false, down, down || f.HitT > .1, em), x - Art.W * fs / 2, 0, Art.W * fs, h);
+                    char em = e.Kind == 'f' ? (e.Met ? 'h' : ' ') : f.St.Stun > 0 ? 'z' : a.Now == e || down ? ' ' : '!';
+                    bool fly = !down && f.Kind != null && f.Kind.Fly == 2;
+                    g.DrawImage(Sprite(f.Look, fs, h, -1, (int)(a.T * (fly ? 8 : 2)) % 4, false, down, down || f.HitT > .1, em, GearDef.Holding(f.Gear, f.Wield, f.WieldT), fly, fly ? 3 : 0), x - Art.W * fs / 2, 0, Art.W * fs, h);
                     if (foe && !down && a.Now == e) Bar(g, x - 7 * s, 2, 14 * s, Math.Max(2, s), f.Hp / f.Max, Color.FromArgb(232, 70, 70));
                 }
             }
@@ -166,10 +170,14 @@ static class AdvView
             {
                 var p = a.Party[i]; bool walk = a.Now == null && a.Camp <= 0, down = p.Hp <= 0 || a.Camp > 0;
                 int x = (int)(a.HeroX(i) * s) - left + (p.LungeT > 0 ? (int)(Math.Sin(p.LungeT / .3 * Math.PI) * 7) * s : 0) - (p.HitT > 0 ? s : 0);
-                char em = a.Camp > 0 ? 'z' : p.Emote;
-                g.DrawImage(Sprite(p.Look, s, h, 1, (int)((a.T + i * .13) * (walk ? 7 : 2)) % 4, walk, down, down || p.HitT > .1, em), x - Art.W * s / 2, 0, Art.W * s, h);
+                char em = a.Camp > 0 ? 'z' : p.St.Stun > 0 ? 'z' : p.Emote;
+                bool fly = !down && (p.Kind.Fly == 2 || p.Kind.Fly == 1 && walk);
+                int frame = (int)((a.T + i * .13) * (fly ? 9 : walk ? 7 : 2)) % 4;
+                g.DrawImage(Sprite(p.Look, s, h, 1, frame, walk, down, down || p.HitT > .1, em, GearDef.Holding(p.Gear, p.Wield, p.WieldT), fly, fly ? 3 : 0), x - Art.W * s / 2, 0, Art.W * s, h);
                 double hp = p.Hp / Adventure.MaxHp(p);
                 Bar(g, x - 7 * s, 2, 14 * s, Math.Max(2, s), hp, hp > .5 ? Color.FromArgb(96, 210, 96) : hp > .25 ? Color.Gold : Color.OrangeRed);
+                if (a.Waiting == p && (int)(a.T * 3) % 2 == 0)      // wer gerade am Zug ist
+                    using (var b = new SolidBrush(Color.Gold)) g.FillPolygon(b, new[] { new Point(x - 9 * s - 3 * s, 1), new Point(x - 9 * s, 1 + Math.Max(2, s)), new Point(x - 9 * s - 3 * s, 1 + 2 * Math.Max(2, s)) });
             }
             foreach (var f in a.Fx) Text(g, f.Text, (float)(f.X * s) - left - f.Text.Length * font.Size * .28f, (float)(h * .42 - f.Age * h * .24), f.Color);
 
@@ -206,19 +214,20 @@ static class AdvView
     }
     public static void Hide() { if (win != null) win.SetShown(false); }
 
-    // Wegweiser auf der Wiese: Klick wechselt zum Abenteuer
-    public static void DrawSign(int s, bool raise)
+    // Wegweiser auf der Wiese: Klick wechselt zum Abenteuer. alert: ein Kampf wartet auf den Spieler, das Schild blinkt
+    public static void DrawSign(int s, bool raise, bool alert)
     {
+        bool blink = alert && DateTime.Now.Millisecond < 500;
         var free = Taskbar.Free; if (free.IsEmpty) { HideSign(); return; }
         if (sign == null)
         {
             sign = new Overlay { Cursor = Cursors.Hand };
             sign.MouseUp += (x, e) => { if (e.Button == MouseButtons.Right) Menu(); else Away(); };
         }
-        sign.Draw("s" + s, () =>
+        sign.Draw("s" + s + blink, () =>
         {
             var b = new Bitmap(9 * s, 9 * s, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(b)) StampArt(g, SignArt, 0, 9 * s, s, 0);
+            using (var g = Graphics.FromImage(b)) StampArt(g, blink ? SignArt.Select(l => l.Replace('k', 'r')).ToArray() : SignArt, 0, 9 * s, s, 0);
             return b;
         }, free.Right - 28 * s, free.Bottom - 10 * s);
         sign.SetShown(true);

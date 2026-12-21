@@ -8,8 +8,9 @@ class Species
 {
     public string Id, Title, DefaultName;
     public int Legs;              // 4, 2 oder 0 (huepft)
+    public int Fly;               // 0 laeuft, 1 fliegt beim Rennen, 2 fliegt/schwimmt immer (landet nur zum Sitzen und Schlafen)
     public Color A, B, C, D, Leg;
-    public string[] Art;
+    public string[] Art, Art2;    // Art2: zweites Bild fuer Fluegelschlag oder Schwanzflosse
 
     public Color Pick(char ch)
     {
@@ -29,14 +30,15 @@ class Species
 
     static Color H(int rgb) { return Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
-    static Species Make(string id, string title, string name, int legs, int a, int b, int c, int d, int leg, string art)
+    static Species Make(string id, string title, string name, int legs, int a, int b, int c, int d, int leg, string art, int fly = 0)
     {
-        art = art.Replace("\r", "");
+        // nur den ersten Zeilenumbruch entfernen; eine Zeile "=" trennt das zweite Bild ab
+        var parts = art.Replace("\r", "").Substring(1).Split(new[] { "\n=\n" }, StringSplitOptions.None);
         return new Species
         {
-            Id = id, Title = title, DefaultName = name, Legs = legs,
+            Id = id, Title = title, DefaultName = name, Legs = legs, Fly = fly,
             A = H(a), B = H(b), C = H(c), D = H(d), Leg = H(leg),
-            Art = art.Substring(1).Split('\n')     // nur den ersten Zeilenumbruch entfernen
+            Art = parts[0].Split('\n'), Art2 = parts.Length > 1 ? parts[1].Split('\n') : null
         };
     }
 
@@ -238,6 +240,204 @@ aaa...aaaaccaaa
 ...aaaaaaaaaaabb
 ...aabaaaakkaabb
 ...abbbaaaaabbbb"),
+        Make("frog", "Frosch", "Quak", 0, 0x72C24C, 0x3E8C3A, 0xE6F2A8, 0, 0, @"
+..........aaa..aaa
+.........aaeaaaaea
+.........aaeaaaaea
+....aaaaaaaaaaaaaa
+...aabaabaaaaaaaaa
+..abaaaaaakkkkkkka
+.aaaabaaaacccccca
+.abaaaaaccccccca
+aaabbaaacccccca
+.aaaaaa..aa.aa"),
+        Make("koala", "Koala", "Eukalypta", 4, 0x9EA3AD, 0xF4F4F4, 0xC9CCD3, 0, 0x9EA3AD, @"
+.......aaa......aaa
+......abbba....abbba
+......abbbaaaaaabbba
+.......aaaaaaaaaaaa
+.........aeakkaeaa
+..aaa....aeakkaeaa
+.aaaaaaaaaaakkkkaa
+.aaaaaaaaaaaccccaa
+.aaaaaaaaaaaaaaaa
+..aaaaaaaaaaaa"),
+        Make("bat", "Fledermaus", "Flatter", 0, 0x5C4A78, 0x8D73B5, 0x3E3152, 0, 0, @"
+
+
+.........a..a
+.........aaaa
+.......aaeaaea
+..cc..aaaeaaeaa..cc
+.cbbccaaapkkpaaccbbc
+cbbbbbcaaaaaaacbbbbbc
+.......aaaaaaa
+.........a..a
+=
+c...................c
+cc.......a..a......cc
+cbc......aaaa.....cbc
+cbbc...aaeaaea...cbbc
+.cbbc.aaaeaaeaa.cbbc
+..cbbcaaapkkpaacbbc
+...cbbcaaaaaaacbbc
+....ccaaaaaaaaacc
+.........aaaaa
+.........a..a", 2),
+        Make("fish", "Fisch", "Blubb", 0, 0xF7913A, 0xFFFFFF, 0xFFC27A, 0x3A2A30, 0, @"
+
+.........cc
+.......aabaaa
+cc...aaaabaaaaa
+ccc.aaaaabaaaaewa
+.cccaaaaabaaaaeaa
+ccc.aaaaabaaaaaak
+cc...aaaabaaaaa
+.......aabaaa
+.........cc
+=
+
+.........cc
+.......aabaaa
+.....aaaabaaaaa
+cc..aaaaabaaaaewa
+ccccaaaaabaaaaeaa
+cc..aaaaabaaaaaak
+.....aaaabaaaaa
+.......aabaaa
+.........cc", 2),
+        Make("butterfly", "Schmetterling", "Flora", 0, 0xF59B3C, 0xFFF4D6, 0x3A2A3E, 0x4A3A4E, 0, @"
+........d...d........
+.cccc....d.d....cccc.
+caaaacc..ddd..ccaaaac
+cabbaaaccwdwccaaabbac
+cabbaaaaacdcaaaaabbac
+.caaaaaaacdcaaaaaaac.
+..cccaabcdddcbaaccc..
+...cbbaacdddcaabbc...
+...caaacc.d.ccaaac...
+....ccc.......ccc....
+=
+........d...d........
+.........d.d.........
+....cc...ddd...cc....
+...cabcccwdwcccbac...
+...cabbaacdcaabbac...
+...caaaaacdcaaaaac...
+....caabcdddcbaac....
+....cbbacdddcabbc....
+.....cacc.d.ccac.....
+......c.......c......", 2),
+        Make("parrot", "Papagei", "Rio", 2, 0xE5383B, 0xFFD23F, 0x3C7FE0, 0, 0x56505A, @"
+..........aaaa
+.........aaaaaa
+........aaaaaaaww
+........aaaeaawkk
+........aaaeaawkk
+.......baaaaaa..k
+......cbaaaaa
+....ccccbaaaa
+..cccccbbaaaa
+cccc...aaaaa
+=
+...ccc....aaaa
+..ccccc..aaaaaa
+...ccccc.aaaaaaww
+....ccccaaaeaawkk
+.....ccbaaaeaawkk
+......cbaaaaaa..k
+......cbaaaaa
+.....ccbaaaa
+...ccccbbaaa
+cccc..", 1),
+        Make("pig", "Schwein", "Rosi", 4, 0xF5A9B8, 0xE0798F, 0xFFD0DA, 0, 0xF5A9B8, @"
+.........bb....bb
+.........abaaaaba
+.........aaaaaaaa
+.b.......aaaaaaaa
+b.b......aaeaaeaa
+.bb......aaeaaeaa
+..aaaaaaaaabbbbaa
+..aaaaaaaaabkkbaa
+..aaaaaaaaaaaaaaa
+..acccccccccc"),
+        Make("cow", "Kuh", "Berta", 4, 0xF4F2EE, 0x3A3A44, 0xF2B7C2, 0xE8DDB5, 0xF4F2EE, @"
+........d........d
+........dd......dd
+.........baaaaaab
+b........aaaaaaaa
+b........abeaaeaa
+b........aaeaaeba
+.aabbaaaaacccccca
+..abbbaaaacpccpca
+..aaaabbaaaccccaa
+..aaaaaaaaaaa"),
+        Make("sheep", "Schaf", "Wolke", 4, 0xF7F4EC, 0x4A3F3C, 0xE3DED2, 0, 0x4A3F3C, @"
+..........cacaca
+.........cacacaca
+...cacacbbbbbbbbc
+.cacacacbbwbbwbbc
+cacacacabbwbbwbba
+acacacacabbbbbbb
+cacacacacbbppbb
+acacacacacbbbb
+.cacacacacaca
+..acacacaca"),
+        Make("mouse", "Maus", "Pieps", 4, 0xB4B0B8, 0xF4A6B8, 0xE8E4EA, 0, 0xB4B0B8, @"
+.......aa....aa
+......abba..abba
+......abbaaaabba
+.......aaaaaaaa
+.......aeaaaaea
+b......aeaaaaea
+.b..aaaaaakkaaa
+..baaaaaaaaaaaa
+...aaaaaaaaaaa
+...acccccccc"),
+        Make("turtle", "Schildkröte", "Turbo", 4, 0x5E9E4A, 0x3E7A34, 0xA8D47A, 0, 0xA8D47A, @"
+
+
+
+......aaaaaa
+....aabaabaaa....ccc
+...abaabaabaaba.ccecc
+..aabaabaabaabaccccck
+.aaaaaaaaaaaaaaacccc
+cbbbbbbbbbbbbbbbbc
+..cccccccccccccc"),
+        Make("unicorn", "Einhorn", "Glitzer", 4, 0xFAF7FF, 0xD57BE8, 0xFFD23F, 0x7FC8F8, 0xFAF7FF, @"
+............cc
+.........a..cc..a
+........baaaaaaaa
+.bd.....bdaaaaaaa
+bdb.....baaeaaeaa
+db......bdaeaaeaa
+bd.aaaaabaapaapaa
+.daaaaaaaaaakkaaa
+..aaaaaaaaaaaaaa
+..aaaaaaaaaaa"),
+        Make("owl", "Eule", "Uhu", 2, 0x9C6B45, 0xF2E2C4, 0x6E4A30, 0xF5B335, 0xF5B335, @"
+......a......a
+......aaaaaaaa
+.....awwaaaawwa
+.....aweaaaaewa
+.....aweaddaewa
+....caaaadaaaac
+...ccabbbbbbbac
+...ccabbbbbbbac
+....cabbbbbbbac
+.....aaaaaaaaa
+=
+......a......a
+......aaaaaaaa
+c....awwaaaawwa....c
+cc...aweaaaaewa...cc
+.cc..aweaddaewa..cc
+..cccaaaadaaaaccc
+....cabbbbbbbac
+....cabbbbbbbac
+....cabbbbbbbac
+.....aaaaaaaaa", 1),
     };
 }
 
@@ -271,6 +471,7 @@ static class Art
             case 'p': return Color.FromArgb(255, 140, 190);
             case 'c': return Color.FromArgb(110, 224, 240);
             case 'k': return Color.FromArgb(40, 34, 46);
+            case 'm': return Color.FromArgb(184, 192, 204);
         }
         return Color.Empty;
     }
@@ -282,7 +483,7 @@ static class Art
         if (x >= 0 && y >= 0 && x < g.GetLength(0) && y < g.GetLength(1) && !c.IsEmpty) g[x, y] = c;
     }
 
-    static void Outline(Color[,] g)
+    public static void Outline(Color[,] g)
     {
         int w = g.GetLength(0), h = g.GetLength(1);
         var src = (Color[,])g.Clone();
@@ -302,14 +503,16 @@ static class Art
                 for (int x = 0; x < 2; x++) Put(g, OX + lx + x, ground - y, c);
     }
 
-    // frame: Laufphase 0-3 | lying: ohne Beine am Boden | lift: Einheiten ueber dem Boden
-    public static Color[,] Pet(Species s, int rows, int dir, int frame, bool moving, bool lying, bool eyesShut, bool squash, int lift, char emote)
+    // frame: Laufphase 0-3 | lying: ohne Beine am Boden | lift: Einheiten ueber dem Boden | air: fliegt (Beine eingezogen, Fluegelschlag)
+    // gear: getragene Teile (Kopf, Gesicht, Hals), null = keine
+    public static Color[,] Pet(Species s, int rows, int dir, int frame, bool moving, bool lying, bool eyesShut, bool squash, int lift, char emote, bool air = false, string[] gear = null)
     {
         var g = new Color[W, rows];
-        int legLen = s.Legs == 0 || lying ? 0 : 2;
+        int legLen = s.Legs == 0 || lying || air ? 0 : 2;
         int ground = rows - 2 - lift;                  // unterste Fuellzeile, darunter Umrandung
         int top = ground - legLen - 9;
-        int bob = moving && s.Legs > 0 && frame % 2 == 1 ? 1 : 0;
+        int bob = moving && s.Legs > 0 && !air && frame % 2 == 1 ? 1 : 0;
+        var art = air && s.Art2 != null && frame % 2 == 1 ? s.Art2 : s.Art;
 
         if (legLen > 0)
         {
@@ -322,9 +525,9 @@ static class Art
             }
             else LegsAt(g, new[] { 7 - o, 10 + o }, ground, 2 + bob, s.Leg);
         }
-        for (int r = 0; r < s.Art.Length; r++)
+        for (int r = 0; r < art.Length; r++)
         {
-            string line = s.Art[r];
+            string line = art[r];
             int y = top + r - bob;
             if (squash && r < 8) y++;                  // Atmen: alles ueber dem Bauch sinkt um 1
             for (int x = 0; x < line.Length; x++)
@@ -334,13 +537,14 @@ static class Art
                 Color c = s.Pick(ch);
                 if (eyesShut && (ch == 'e' || ch == 'w'))
                 {
-                    bool lower = r > 0 && x < s.Art[r - 1].Length && s.Art[r - 1][x] == ch;
+                    bool lower = r > 0 && x < art[r - 1].Length && art[r - 1][x] == ch;
                     if (!lower) c = s.Pick(line[x - 1]);
                     else if (ch == 'w') c = Color.Silver;
                 }
                 Put(g, OX + x, y, c);
             }
         }
+        GearDef.Draw((x, y, c) => Put(g, x, y, c), art, OX, r => top + r - bob + (squash && r < 8 ? 1 : 0), gear);
         Outline(g);
         if (dir < 0)
         {
@@ -359,6 +563,21 @@ static class Art
             Outline(layer);
             for (int x = 0; x < W; x++) for (int y = 0; y < rows; y++) if (!layer[x, y].IsEmpty) g[x, y] = layer[x, y];
         }
+        return g;
+    }
+
+    // Ausschnitt um den Kopf, zum Beispiel fuer das Hausfenster. Mit Hut etwas hoeher, damit er zu sehen ist.
+    public static Color[,] Head(Species s, string[] gear, bool shut, int w, int h)
+    {
+        const int rows = 26;
+        var full = Pet(s, rows, 1, 0, false, false, shut, false, 0, ' ', false, gear);
+        var a = GearDef.AnchorOf(s.Art);
+        int top = rows - 2 - (s.Legs == 0 ? 0 : 2) - 9;
+        int x0 = OX + a.Hx - w / 2, y0 = top + a.EyeY - (gear != null && gear[0] != null ? h - 2 : h / 2);
+        var g = new Color[w, h];
+        for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
+                if (x0 + x >= 0 && x0 + x < W && y0 + y >= 0 && y0 + y < rows) g[x, y] = full[x0 + x, y0 + y];
         return g;
     }
 

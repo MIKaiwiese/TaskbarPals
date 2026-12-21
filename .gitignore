@@ -1,3 +1,5 @@
 # Build-Ergebnis, entsteht mit Quellcode/build.ps1
 *.exe
 *.pdb
+*.exe.old*
+*.exe.new

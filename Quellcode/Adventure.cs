@@ -44,13 +44,12 @@ class ItemDef
     public static readonly string[] Ranks = { "Gewöhnlich", "Selten", "Episch", "Legendär" };
     public static readonly int[] Colors = { 0xB8C0CC, 0x4C9BFF, 0xB266FF, 0xFFB52E };
     static ItemDef I(string id, string title, char kind, int value, int rare) { return new ItemDef { Id = id, Title = title, Kind = kind, Value = value, Rare = rare }; }
-    public string Effect
+    public string Effect { get { return Describe(Kind, Value); } }
+    public static string Describe(char kind, int value)
     {
-        get
-        {
-            string p = "+" + Value + " % ";
-            return Kind == 'a' ? p + "Angriff" : Kind == 'h' ? p + "Leben" : Kind == 'd' ? Value + " % weniger Schaden" : Kind == 'x' ? p + "Erfahrung" : Kind == 'l' ? p + "Finderglück" : Kind == 'r' ? p + "Erholung" : p + "auf alles";
-        }
+        string p = "+" + value + " % ";
+        return kind == 'a' ? p + "Angriff" : kind == 'h' ? p + "Leben" : kind == 'd' ? value + " % weniger Schaden" : kind == 'x' ? p + "Erfahrung" : kind == 'l' ? p + "Finderglück" :
+               kind == 'r' ? p + "Erholung" : kind == 's' ? p + "Tempo" : p + "auf alles";
     }
     public static readonly List<ItemDef> All = new List<ItemDef>
     {
@@ -64,12 +63,26 @@ class ItemDef
 // Gemeinsame Vorraete aller Tiere. Ein Eintrag mit 0 heisst: entdeckt, aber gerade keiner da.
 static class Bag
 {
-    public static readonly Dictionary<string, int> Foods = new Dictionary<string, int>(), Items = new Dictionary<string, int>();
+    public static readonly Dictionary<string, int> Foods = new Dictionary<string, int>(), Items = new Dictionary<string, int>(), Gear = new Dictionary<string, int>();
     public static int Count(Dictionary<string, int> d, string id) { int n; return d.TryGetValue(id, out n) ? n : 0; }
     public static double Bonus(char kind)
     {
         double sum = 0;
         foreach (var i in ItemDef.All) if (i.Kind == kind || i.Kind == '*') sum += i.Value * Math.Min(5, Count(Items, i.Id));
+        return kind == 'd' ? Math.Min(60, sum) : sum;
+    }
+
+    // Nur was dieses Tier selbst traegt
+    public static double Worn(Pet p, char kind)
+    {
+        double sum = 0;
+        foreach (var id in p.Gear) { var g = GearDef.Find(id); if (g != null && (g.Stat == kind || g.Stat == '*')) sum += g.Value; }
+        return sum;
+    }
+    // Gemeinsame Schaetze plus das, was dieses Tier selbst traegt
+    public static double Stat(Pet p, char kind)
+    {
+        double sum = Bonus(kind) + Worn(p, kind);
         return kind == 'd' ? Math.Min(60, sum) : sum;
     }
 }
@@ -88,13 +101,16 @@ class QuestDef
 
 class Foe
 {
-    public Species Look; public string Name; public int Level; public double Hp, Max, HitT, AtkT, LungeT; public bool Boss;
+    public Species Look, Kind; public string Name; public int Level; public double Hp, Max, HitT, LungeT; public bool Boss;
+    public string[] Gear; public readonly Status St = new Status();
+    public string Wield; public double WieldT;
 }
 
 class Encounter
 {
-    public double X; public char Kind;          // e Feind, b Boss, f Freund, o Essen, i Gegenstand
-    public List<Foe> Who = new List<Foe>(); public FoodDef Food; public ItemDef Loot; public bool Met, Over;
+    public double X; public char Kind;          // e Feind, b Boss, f Freund, o Essen, i Gegenstand oder Ausruestung
+    public List<Foe> Who = new List<Foe>(); public FoodDef Food; public ItemDef Loot; public GearDef Gear; public bool Met, Over;
+    public int Rare { get { return Gear != null ? Gear.Rare : Loot != null ? Loot.Rare : 0; } }
 }
 
 class Floating { public string Text; public double X, Age; public Color Color; }
@@ -121,11 +137,12 @@ class Adventure
         return b;
     }
 
-    public static double MaxHp(Pet p) { return (22 + 8 * p.Level) * (1 + Bag.Bonus('h') / 100); }
-    static double Attack(Pet p) { return (4 + 2 * p.Level) * (1 + Bag.Bonus('a') / 100); }
+    public static double MaxHp(Pet p) { return (22 + 8 * p.Level) * (1 + Bag.Stat(p, 'h') / 100); }
+    public static double Attack(Pet p) { return (4 + 2 * p.Level) * (1 + Bag.Stat(p, 'a') / 100); }
     public static double Need(int level) { return 25 * Math.Pow(level, 1.6); }
     public double Progress { get { return Quest.Minutes == 0 ? 0 : Math.Min(Done ? 1 : .99, T / (Quest.Minutes * 60)); } }
     double Average { get { return Party.Average(p => (double)p.Level); } }
+    double Luck { get { return Bag.Bonus('l') + Party.Sum(p => Bag.Worn(p, 'l')); } }
 
     public void Say(string text)
     {
@@ -138,26 +155,29 @@ class Adventure
     // Liefert die Zahl der Stufenaufstiege
     public static int GainXp(Pet p, double xp)
     {
-        int ups = 0; p.Xp += xp * (1 + Bag.Bonus('x') / 100);
+        int ups = 0; p.Xp += xp * (1 + Bag.Stat(p, 'x') / 100);
         while (p.Level < 99 && p.Xp >= Need(p.Level)) { p.Xp -= Need(p.Level); p.Level++; ups++; }
         return ups;
     }
 
     void Reward(Pet p, double xp)
     {
-        int ups = GainXp(p, xp);
+        int old = p.Level, ups = GainXp(p, xp);
         if (ups == 0) return;
         Ups += ups; p.Hp = MaxHp(p); p.Show('h', 2.5);
         Say(p.Name + " ist jetzt Stufe " + p.Level + "!");
         Float("Stufe " + p.Level + "!", HeroX(Party.IndexOf(p)), Color.Gold); Sound("win");
+        foreach (var m in MoveDef.Of(p.Kind))
+            if (m.Level > old && m.Level <= p.Level) { Say(p.Name + " lernt " + m.Name + "!"); Float(m.Name + " gelernt!", HeroX(Party.IndexOf(p)) + 8, Color.LightSkyBlue); }
     }
 
     public void Step(double dt)
     {
         if (Done || Party.Count == 0) { Done = true; return; }
-        T += dt; eatCool -= dt;
+        if (!Paused) T += dt;
+        eatCool -= dt;
         for (int i = Fx.Count - 1; i >= 0; i--) if ((Fx[i].Age += dt) > 1.8) Fx.RemoveAt(i);
-        foreach (var p in Party) { p.HitT -= dt; p.LungeT -= dt; p.Clock += dt; if ((p.EmoteLeft -= dt) < 0) p.Emote = ' '; }
+        foreach (var p in Party) { p.HitT -= dt; p.LungeT -= dt; p.WieldT -= dt; p.Clock += dt; if ((p.EmoteLeft -= dt) < 0) p.Emote = ' '; }
         Plan();
 
         if (Camp > 0)
@@ -179,8 +199,7 @@ class Adventure
 
     void Heal(double percent)
     {
-        double f = percent / 100 * (1 + Bag.Bonus('r') / 100);
-        foreach (var p in Party) p.Hp = Math.Min(MaxHp(p), p.Hp + MaxHp(p) * f);
+        foreach (var p in Party) p.Hp = Math.Min(MaxHp(p), p.Hp + MaxHp(p) * percent / 100 * (1 + Bag.Stat(p, 'r') / 100));
     }
 
     // ---------- Was unterwegs auftaucht ----------
@@ -209,17 +228,23 @@ class Adventure
     static readonly int[] Light = { 0xFFD1E3, 0xC8F0D0, 0xCFE3FF, 0xFFF0B8, 0xE6D2FF, 0xFFFFFF };
     static readonly string[] FriendNames = { "Krümel", "Flocke", "Pünktchen", "Nugget", "Pepe", "Luna", "Keks", "Momo", "Wuschel", "Fips" };
 
+    static readonly string[] FoeWeapons = { "sword", "squirt", "pistol", "axe", "whip", "dildo" }, BossWeapons = { "mace", "shotgun", "rifle", "revolver" };
+
     Foe NewFoe(bool boss)
     {
         var k = Kin(); double avg = Average;
         int lv = Math.Max(1, (int)Math.Round(avg * (.75 + rnd.NextDouble() * .3)) + Quest.Diff + (Quest.Minutes == 0 ? (int)(X / 9000) : 0));
         double hp = (12 + 9 * lv) * (boss ? 1.8 * Party.Count : 1);
-        return new Foe { Look = k.Tinted(Scene.C(Dark[rnd.Next(Dark.Length)]), Color.Empty), Boss = boss, Level = lv, Hp = hp, Max = hp, AtkT = 1, Name = (boss ? "Räuberboss " : "Räuber-") + k.Title };
+        var f = new Foe { Kind = k, Look = k.Tinted(Scene.C(Dark[rnd.Next(Dark.Length)]), Color.Empty), Boss = boss, Level = lv, Hp = hp, Max = hp, Name = (boss ? "Räuberboss " : "Räuber-") + k.Title };
+        if (boss) f.Gear = new[] { rnd.Next(2) == 0 ? "pirate" : "crown", null, "chain", BossWeapons[rnd.Next(BossWeapons.Length)] };      // Raeuber tragen, was sie erbeutet haben
+        else if (rnd.Next(100) < 40) f.Gear = new[] { null, rnd.Next(2) == 0 ? "patch" : "mask", rnd.Next(2) == 0 ? "bandana" : null, rnd.Next(100) < 50 ? FoeWeapons[rnd.Next(FoeWeapons.Length)] : null };
+        else if (rnd.Next(100) < 30) f.Gear = new[] { null, null, null, FoeWeapons[rnd.Next(FoeWeapons.Length)] };
+        return f;
     }
 
     Encounter Create(double x)
     {
-        var e = new Encounter { X = x }; int r = rnd.Next(100); double luck = Bag.Bonus('l') / 100;
+        var e = new Encounter { X = x }; int r = rnd.Next(100); double luck = Luck / 100;
         if (r < 44)
         {
             e.Kind = 'e'; int n = 1 + rnd.Next(Party.Count);
@@ -228,28 +253,28 @@ class Adventure
         else if (r < 66)
         {
             var k = Kin(); e.Kind = 'f';
-            e.Who.Add(new Foe { Look = k.Tinted(Scene.C(Light[rnd.Next(Light.Length)]), Color.Empty), Name = FriendNames[rnd.Next(FriendNames.Length)] + " (" + k.Title + ")" });
+            e.Who.Add(new Foe { Kind = k, Look = k.Tinted(Scene.C(Light[rnd.Next(Light.Length)]), Color.Empty), Name = FriendNames[rnd.Next(FriendNames.Length)] + " (" + k.Title + ")" });
         }
-        else if (r < 97 - (int)Math.Min(4, luck * 3)) { e.Kind = 'o'; e.Food = RandomFood(x); }
-        else { e.Kind = 'i'; e.Loot = RandomItem(0); }
+        else if (r < 95 - (int)Math.Min(4, luck * 3)) { e.Kind = 'o'; e.Food = RandomFood(x); }
+        else { e.Kind = 'i'; if (rnd.Next(2) == 0) e.Gear = RandomGear(0); else e.Loot = RandomItem(0); }
         return e;
     }
 
     FoodDef RandomFood(double x)
     {
-        double luck = 1 + Bag.Bonus('l') / 100, r = rnd.NextDouble(); int b = BiomeAt(Seed, x);
+        double luck = 1 + Luck / 100, r = rnd.NextDouble(); int b = BiomeAt(Seed, x);
         int rare = r < .008 * luck ? 2 : r < .16 * luck ? 1 : 0;
         var list = FoodDef.All.Where(f => f.Rare == rare && (rare == 2 || f.Biome == b)).ToList();
         return list[rnd.Next(list.Count)];
     }
 
-    ItemDef RandomItem(int min)
+    int RandomRare(int min)
     {
-        double luck = 1 + Bag.Bonus('l') / 100, r = rnd.NextDouble();
-        int rare = Math.Max(min, r < .005 * luck ? 3 : r < .04 * luck ? 2 : r < .25 * luck ? 1 : 0);
-        var list = ItemDef.All.Where(i => i.Rare == rare).ToList();
-        return list[rnd.Next(list.Count)];
+        double luck = 1 + Luck / 100, r = rnd.NextDouble();
+        return Math.Max(min, r < .005 * luck ? 3 : r < .04 * luck ? 2 : r < .25 * luck ? 1 : 0);
     }
+    ItemDef RandomItem(int min) { int rare = RandomRare(min); var list = ItemDef.All.Where(i => i.Rare == rare).ToList(); return list[rnd.Next(list.Count)]; }
+    GearDef RandomGear(int min) { int rare = RandomRare(min); var list = GearDef.All.Where(i => i.Rare == rare).ToList(); return list[rnd.Next(list.Count)]; }
 
     void Take(FoodDef f)
     {
@@ -263,6 +288,12 @@ class Adventure
         Say("Schatz gefunden: " + i.Title + " (" + ItemDef.Ranks[i.Rare] + ", " + i.Effect + ")");
         Float(i.Title + "!", X + 12, Scene.C(ItemDef.Colors[i.Rare])); Sound("birth");
     }
+    void Take(GearDef g)
+    {
+        bool fresh = Bag.Count(Bag.Gear, g.Id) == 0; Bag.Gear[g.Id] = Bag.Count(Bag.Gear, g.Id) + 1; Finds++;
+        Say((fresh ? "Neue Ausrüstung: " : "Ausrüstung gefunden: ") + g.Title + " (" + GearDef.Slots[g.Slot] + ", " + ItemDef.Ranks[g.Rare] + ", " + g.Effect + ")");
+        Float(g.Title + "!", X + 12, Scene.C(ItemDef.Colors[g.Rare])); Sound("birth");
+    }
 
     // ---------- Begegnungen ----------
     void Meet(Encounter e)
@@ -270,7 +301,8 @@ class Adventure
         if (e.Kind == 'e' || e.Kind == 'b')
         {
             Say((e.Kind == 'b' ? "Endkampf gegen " : "Überfall: ") + string.Join(", ", e.Who.Select(w => w.Name + " (St. " + w.Level + ")")));
-            foreach (var p in Party) { p.Show('!', 1); p.AtkT = .4 + rnd.NextDouble(); }
+            foreach (var p in Party) p.Show('!', 1);
+            StartBattle();
         }
         else if (e.Kind == 'f') foreach (var p in Party) p.Show("hn"[rnd.Next(2)], 3);
     }
@@ -281,12 +313,13 @@ class Adventure
         {
             Now.Over = true;
             if (Now.Kind == 'o') Take(Now.Food);
-            else if (Now.Kind == 'i') Take(Now.Loot);
+            else if (Now.Kind == 'i') { if (Now.Gear != null) Take(Now.Gear); else Take(Now.Loot); }
             else
             {
                 string who = Now.Who[0].Name; int r = rnd.Next(100);
                 if (r < 40) { Say(who + " schenkt euch etwas zu essen."); Take(RandomFood(X)); }
                 else if (r < 44) { Say(who + " überlässt euch einen Schatz."); Take(RandomItem(0)); }
+                else if (r < 48) { Say(who + " schenkt euch etwas zum Anziehen."); Take(RandomGear(0)); }
                 else if (r < 75) { Say(who + " versorgt eure Wunden."); Heal(60); Float("Geheilt!", X, Color.LightGreen); }
                 else { Say(who + " bringt euch einen Trick bei."); double xp = 8 + 4 * Average; Float("+" + (int)xp + " EP", X + 12, Color.LightSkyBlue); foreach (var p in Party) Reward(p, xp); }
             }
@@ -294,47 +327,190 @@ class Adventure
         if (PhaseT > (Now.Kind == 'f' ? 4 : 2.2)) Now = null;
     }
 
+    // ---------- Rundenkampf ----------
+    // Alle Beteiligten handeln reihum, die Schnellsten zuerst. Automatisch waehlt eine einfache KI die Attacke;
+    // mit Ask wartet der Kampf, bis der Spieler fuer das Tier am Zug eine Attacke gewaehlt hat.
+    public bool Ask;                 // von der App gesetzt: selbst kaempfen ist an und es wird keine Zeit nachgeholt
+    public bool AutoThis;            // Spieler hat diesen Kampf an die KI abgegeben
+    public Pet Waiting;              // dieses Tier wartet auf die Wahl des Spielers
+    public int Turn;                 // zaehlt Zuege, damit die Anzeige weiss, wann sie neu aufbauen muss
+    public bool Paused { get { return Waiting != null && Ask && !AutoThis; } }
+    readonly List<Fighter> queue = new List<Fighter>(); double wait;
+
+    List<Fighter> Ours() { return Party.Where(p => p.Hp > 0).Select(p => new Fighter { P = p }).ToList(); }
+    List<Fighter> Theirs() { return Now.Who.Where(f => f.Hp > 0).Select(f => new Fighter { F = f }).ToList(); }
+    double PosOf(Fighter f) { return f.Ours ? HeroX(Party.IndexOf(f.P)) : Now.X + Now.Who.IndexOf(f.F) * 20; }
+    double Speed(Fighter f) { return f.Level + (f.Ours ? Bag.Stat(f.P, 's') / 5 : 0); }
+    double Strength(Fighter f) { return f.Ours ? Attack(f.P) : (2 + 1.7 * f.Level) * (f.F.Boss ? 1.3 : 1) * .8; }      // * .8: frueher griffen die Tiere oefter an als die Gegner
+    double Armor(Fighter f) { return Math.Min(.75, ((f.Ours ? Bag.Stat(f.P, 'd') : 0) + f.St.Guard) / 100); }
+    double Dodge(Fighter f) { return f.Ours ? Math.Min(25, Bag.Stat(f.P, 's') / 3) : 0; }
+
+    void StartBattle() { queue.Clear(); wait = .8; AutoThis = false; Waiting = null; foreach (var p in Party) p.St.Clear(); }
+    void EndBattle() { queue.Clear(); Waiting = null; foreach (var p in Party) p.St.Clear(); }
+
     void Fight(double dt)
     {
-        var foes = Now.Who.FindAll(f => f.Hp > 0); var ours = Party.FindAll(p => p.Hp > 0);
-        foreach (var f in Now.Who) { f.HitT -= dt; f.LungeT -= dt; }
-        if (foes.Count == 0) { Victory(); return; }
+        foreach (var f in Now.Who) { f.HitT -= dt; f.LungeT -= dt; f.WieldT -= dt; }
+        var foes = Theirs(); var ours = Ours();
+        if (foes.Count == 0) { EndBattle(); Victory(); return; }
         if (ours.Count == 0)
         {
+            EndBattle();
             Say("Die Gruppe muss sich zurückziehen und rastet."); Camp = 16;
-            if (Now.Kind == 'b') Now.Met = false; else { Now.Who.Clear(); Now.Over = true; }     // der Boss wartet angeschlagen weiter
+            if (Now.Kind == 'b') { Now.Met = false; foreach (var f in Now.Who) f.St.Clear(); }     // der Boss wartet angeschlagen weiter
+            else { Now.Who.Clear(); Now.Over = true; }
             Now = null; return;
         }
-        foreach (var p in ours)
+        if (Waiting != null)
         {
-            if (p.Hp < MaxHp(p) * .4 && eatCool <= 0) Snack(p);
-            if ((p.AtkT -= dt) > 0) continue;
-            p.AtkT = .9 + rnd.NextDouble() * .4; p.LungeT = .3;
-            var f = foes[rnd.Next(foes.Count)]; bool crit = rnd.Next(12) == 0;
-            double d = Attack(p) * (.8 + rnd.NextDouble() * .4) * (crit ? 2 : 1); bool was = f.Hp > 0;
-            f.Hp -= d; f.HitT = .25;
-            Float("-" + (int)Math.Ceiling(d) + (crit ? "!" : ""), Now.X + Now.Who.IndexOf(f) * 20, crit ? Color.Gold : Color.White);
-            if (f.Hp <= 0 && was) { double xp = (4 + 2.5 * f.Level) * (f.Boss ? 6 : 1); foreach (var q in ours) Reward(q, xp); }
+            if (Paused) return;
+            var w = new Fighter { P = Waiting }; Waiting = null; wait = .9; Auto(w); return;
         }
-        foreach (var f in foes)
+        if ((wait -= dt) > 0) return;
+        queue.RemoveAll(f => !f.Up);
+        if (queue.Count == 0) queue.AddRange(ours.Concat(foes).OrderByDescending(f => Speed(f) + rnd.NextDouble() * 3));
+        var a = queue[0]; queue.RemoveAt(0);
+        wait = .9;
+        if (!BeginTurn(a)) return;
+        if (a.Ours && Ask && !AutoThis) { Waiting = a.P; Turn++; a.Show('!', 1.5); Sound(a.Kind.Id); return; }
+        Auto(a);
+    }
+
+    // Gift wirkt, Effekte laufen ab, Pausen werden kuerzer. false = der Zug faellt aus
+    bool BeginTurn(Fighter a)
+    {
+        var st = a.St;
+        for (int i = 0; i < st.Cool.Length; i++) if (st.Cool[i] > 0) st.Cool[i]--;
+        if (st.BuffT > 0 && --st.BuffT == 0) st.Buff = 0;
+        if (st.WeakT > 0 && --st.WeakT == 0) st.Weak = 0;
+        if (st.GuardT > 0 && --st.GuardT == 0) st.Guard = 0;
+        if (st.PoisonT > 0)
         {
-            if (f.Hp <= 0 || (f.AtkT -= dt) > 0) continue;
-            f.AtkT = 1.1 + rnd.NextDouble() * .5; f.LungeT = .3;
-            var p = ours[rnd.Next(ours.Count)];
-            double d = (2 + 1.7 * f.Level) * (f.Boss ? 1.3 : 1) * (.8 + rnd.NextDouble() * .4) * (1 - Bag.Bonus('d') / 100);
-            bool was = p.Hp > 0; p.Hp -= d; p.HitT = .25;
-            Float("-" + (int)Math.Ceiling(d), HeroX(Party.IndexOf(p)), Color.Salmon);
-            if (p.Hp <= 0) { p.Hp = 0; if (was) Say(p.Name + " ist erschöpft."); }
+            st.PoisonT--; double d = Math.Max(1, a.Max * st.Poison / 100);
+            a.Hp -= d; a.Hit(); Float("-" + (int)Math.Ceiling(d) + " Gift", PosOf(a), Color.YellowGreen);
+            if (!a.Up) { Down(a); return false; }
+        }
+        if (st.Stun > 0) { st.Stun--; Float("betäubt", PosOf(a), Color.Plum); wait = .6; return false; }
+        return true;
+    }
+
+    void Auto(Fighter a)
+    {
+        var allies = a.Ours ? Ours() : Theirs(); var enemies = a.Ours ? Theirs() : Ours();
+        if (enemies.Count == 0) return;
+        if (a.Ours && a.Hp < a.Max * .35 && rnd.Next(100) < 70 && Snack(a.P)) return;
+        var moves = MoveDef.Of(a.Kind); int best = 0; double top = double.MinValue;
+        for (int i = 0; i < moves.Length; i++)
+        {
+            if (moves[i].Level > a.Level || a.St.Cool[i] > 0) continue;
+            double v = Value(a, moves[i], allies, enemies) + rnd.NextDouble() * 15;
+            if (v > top) { top = v; best = i; }
+        }
+        Use(a, best, enemies.OrderBy(e => a.Ours ? e.Hp : rnd.NextDouble()).First());
+    }
+
+    // Wie nuetzlich eine Attacke gerade ist (fuer die KI)
+    double Value(Fighter a, MoveDef m, List<Fighter> allies, List<Fighter> enemies)
+    {
+        double low = allies.Min(x => x.Hp / x.Max), self = a.Hp / a.Max, hit = m.Power * m.Acc / 100.0;
+        switch (m.Fx)
+        {
+            case 'H': return self < .45 ? 100 : -1;
+            case 'T': return low < .5 ? 90 : allies.Average(x => x.Hp / x.Max) < .75 ? 30 : -1;
+            case 'G': return allies.Any(x => x.St.GuardT > 0) ? -1 : enemies.Count > 1 || low < .6 ? 45 : 15;
+            case 'B': return a.St.BuffT > 0 ? hit * .5 : 35 + hit;
+            case 'W': case 'S': case 'P': return 28 + hit;
+            case 'A': return hit * (enemies.Count > 1 ? enemies.Count * .8 : .9);
+            case 'M': return hit * m.Val * .95;
+            case 'L': return hit * (self < .6 ? 1.4 : 1.05);
+            case 'C': return hit * (1 + m.Val / 100.0);
+        }
+        return hit;
+    }
+
+    void Use(Fighter a, int index, Fighter target)
+    {
+        var m = MoveDef.Of(a.Kind)[index]; var st = a.St;
+        st.Cool[index] = m.Cool > 0 ? m.Cool + 1 : 0;       // +1, weil der eigene naechste Zug gleich wieder einen abzieht
+        var allies = a.Ours ? Ours() : Theirs(); var enemies = a.Ours ? Theirs() : Ours();
+        var arms = m.Arms; a.Wield(m.Weapon);
+        Float(arms == null ? m.Name : m.Name + " (" + arms.Title + ")", PosOf(a), a.Ours ? Color.FromArgb(255, 240, 180) : Color.MistyRose);
+        if (m.Cool > 0) Sound(a.Kind.Id);
+        switch (m.Fx)
+        {
+            case 'H': Mend(a, a.Max * m.Val / 100); return;
+            case 'T': foreach (var x in allies) Mend(x, x.Max * m.Val / 100); return;
+            case 'G': foreach (var x in allies) { x.St.Guard = m.Val; x.St.GuardT = 2; } return;
+            case 'B': st.Buff = m.Val; st.BuffT = 3; if (m.Power == 0) return; break;
+        }
+        if (enemies.Count == 0) return;
+        a.Lunge();
+        var targets = m.Fx == 'A' ? enemies : new List<Fighter> { target != null && target.Up ? target : enemies[0] };
+        int hits = m.Fx == 'M' ? m.Val : 1;
+        foreach (var t in targets)
+            for (int h = 0; h < hits && t.Up; h++)
+            {
+                if (rnd.Next(100) >= m.Acc - Dodge(t)) { Float("daneben", PosOf(t), Color.LightGray); continue; }
+                bool crit = rnd.NextDouble() < 1 / 12.0 + (m.Fx == 'C' ? m.Val / 100.0 : 0);
+                double d = Strength(a) * m.Power / 40 * (.85 + rnd.NextDouble() * .3) * (crit ? 1.8 : 1) * (1 + st.Buff / 100) * (1 - st.Weak / 100) * (1 - Armor(t));
+                d = Math.Max(1, d); t.Hp -= d; t.Hit();
+                Float("-" + (int)Math.Ceiling(d) + (crit ? "!" : ""), PosOf(t) + h * 4, crit ? Color.Gold : a.Ours ? Color.White : Color.Salmon);
+                if (m.Fx == 'L') Mend(a, d * m.Val / 100);
+                if (!t.Up) { Down(t); break; }
+                if (m.Fx == 'S' && rnd.Next(100) < m.Val) { t.St.Stun = 1; Float("betäubt!", PosOf(t) + 6, Color.Plum); }
+                if (m.Fx == 'P' && t.St.PoisonT == 0) { t.St.Poison = m.Val; t.St.PoisonT = 3; }
+                if (m.Fx == 'W') { t.St.Weak = m.Val; t.St.WeakT = 3; }
+            }
+    }
+
+    void Mend(Fighter f, double hp)
+    {
+        if (!f.Up || hp <= 0) return;
+        hp = Math.Min(hp, f.Max - f.Hp); f.Hp += hp;
+        if (hp >= 1) Float("+" + (int)hp, PosOf(f) + 4, Color.LightGreen);
+    }
+
+    void Down(Fighter t)
+    {
+        t.Hp = 0; t.St.Clear();
+        if (t.Ours) Say(t.Name + " ist erschöpft.");
+        else
+        {
+            double xp = (4 + 2.5 * t.Level) * (t.F.Boss ? 6 : 1); foreach (var q in Party.Where(q => q.Hp > 0).ToList()) Reward(q, xp);
         }
     }
 
-    // Einfaches Essen wird bei Bedarf verbraucht, Leckerbissen bleiben fuer zu Hause
-    void Snack(Pet p)
+    // ---------- Befehle des Spielers ----------
+    public List<Foe> Targets { get { return Now == null ? new List<Foe>() : Now.Who.Where(f => f.Hp > 0).ToList(); } }
+    public bool CanFlee { get { return Now != null && Now.Kind == 'e'; } }
+    public static FoodDef SnackFood { get { return FoodDef.All.Find(x => x.Rare == 0 && Bag.Count(Bag.Foods, x.Id) > 0); } }
+    public static int Snacks { get { return FoodDef.All.Where(x => x.Rare == 0).Sum(x => Bag.Count(Bag.Foods, x.Id)); } }
+
+    public void Choose(int move, Foe target)
     {
-        var f = FoodDef.All.Find(x => x.Rare == 0 && Bag.Count(Bag.Foods, x.Id) > 0);
-        if (f == null) return;
-        eatCool = 3; Bag.Foods[f.Id]--; p.Hp = Math.Min(MaxHp(p), p.Hp + MaxHp(p) * f.Heal / 100);
-        Float(f.Title, HeroX(Party.IndexOf(p)), Color.LightGreen);
+        if (!Paused || Now == null) return;
+        var a = new Fighter { P = Waiting }; var m = MoveDef.Of(a.Kind);
+        if (move < 0 || move >= m.Length || m[move].Level > a.Level || a.St.Cool[move] > 0) return;
+        Waiting = null; wait = .9;
+        Use(a, move, target != null && target.Hp > 0 ? new Fighter { F = target } : null);
+    }
+    public void EatNow() { if (Paused && Snack(Waiting, true)) { Waiting = null; wait = .9; } }
+    public void Flee()
+    {
+        if (!Paused || !CanFlee) return;
+        Waiting = null; wait = .9;
+        if (rnd.Next(100) < 65) { Say("Die Gruppe ist entkommen."); Float("Entkommen!", X, Color.White); EndBattle(); Now.Who.Clear(); Now.Over = true; Now = null; }
+        else Float("Flucht misslungen!", X, Color.LightGray);
+    }
+
+    // Einfaches Essen wird bei Bedarf verbraucht, Leckerbissen bleiben fuer zu Hause
+    bool Snack(Pet p, bool asked = false)
+    {
+        var f = SnackFood;
+        if (f == null || eatCool > 0 && !asked) return false;
+        eatCool = 2; Bag.Foods[f.Id]--; p.Hp = Math.Min(MaxHp(p), p.Hp + MaxHp(p) * f.Heal / 100);
+        Float(f.Title, HeroX(Party.IndexOf(p)), Color.LightGreen); Sound("eat");
+        return true;
     }
 
     void Victory()
@@ -345,14 +521,15 @@ class Adventure
             foreach (var p in Party) if (p.Hp > 0) p.Show('n', 2);
             if (Now.Kind == 'b') Say(Now.Who[0].Name + " ist besiegt!");
             else if (rnd.Next(100) < 45) Take(RandomFood(X));
-            else if (rnd.NextDouble() < .03 * (1 + Bag.Bonus('l') / 100)) Take(RandomItem(0));
+            else if (rnd.NextDouble() < .03 * (1 + Luck / 100)) Take(RandomItem(0));
+            else if (rnd.NextDouble() < .05 * (1 + Luck / 100)) Take(RandomGear(0));
         }
         if (Now.Kind == 'b')
         {
             if (PhaseT > 1.5 && !rewarded)
             {
-                rewarded = true;
-                Take(RandomItem(Quest.Id == "dragon" ? 2 : Quest.Id == "collar" ? 1 : 0));
+                rewarded = true; int min = Quest.Id == "dragon" ? 2 : Quest.Id == "collar" ? 1 : 0;
+                Take(RandomItem(min)); Take(RandomGear(min));
                 Take(RandomFood(X)); foreach (var p in Party) Reward(p, Quest.Minutes * 2);
             }
             if (PhaseT > 5) { Say("Abenteuer geschafft: " + Quest.Title); Done = true; }

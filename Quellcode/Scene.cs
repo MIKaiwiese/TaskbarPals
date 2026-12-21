@@ -6,6 +6,12 @@ static class Scene
 {
     public static bool Meadow = true, Plants = true, Clouds = true, Sky = true;
     public static int Weather;                 // 0 trocken, 1 Regen, 2 Schnee
+    public static int SeasonSetting = -1;      // -1 nach Kalender, sonst fest
+    public static readonly string[] SeasonNames = { "Frühling", "Sommer", "Herbst", "Winter" };
+    public static int Season
+    {
+        get { if (SeasonSetting >= 0) return SeasonSetting; int m = DateTime.Now.Month; return m >= 3 && m <= 5 ? 0 : m >= 6 && m <= 8 ? 1 : m >= 9 && m <= 11 ? 2 : 3; }
+    }
     static Overlay win;
     static Bitmap ground; static string groundKey;
     static double time;
@@ -23,14 +29,20 @@ static class Scene
     public static uint Hash(int n) { uint x = (uint)n * 2654435761u; x ^= x >> 15; x *= 2246822519u; x ^= x >> 13; return x; }
     public static Color C(int rgb) { return Color.FromArgb(255, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255); }
 
-    static Color Pick(char ch, Color bloom)
+    // Gruen je Jahreszeit, jeweils g l G. Laub: Baeume und Bueche, Gras: Wiese und Stiele. Tannen bleiben immer gruen.
+    static readonly int[][] Leaves = { new[] { 0x6CC24A, 0xFFB3D1, 0x3F8F3A }, new[] { 0x4FA045, 0x79C75F, 0x35773A }, new[] { 0xE07A2A, 0xF5C242, 0xB0402A }, new[] { 0xC9DCE6, 0xFFFFFF, 0x8FB0BC } };
+    static readonly int[][] Grass = { new[] { 0x5DB84A, 0x8AD86A, 0x3E8A3A }, new[] { 0x4FA045, 0x79C75F, 0x35773A }, new[] { 0x8FA445, 0xB9C060, 0x6A7A36 }, new[] { 0x7E9A72, 0x9DB592, 0x5C7556 } };
+    static readonly int[] Frost = { 0xC9DCE6, 0xFFFFFF, 0x8FB0BC };
+    public static readonly int[][] Falling = { new[] { 0xFFB3D1, 0xFFFFFF, 0xFFD6E6 }, null, new[] { 0xE07A2A, 0xF5C242, 0xB0402A }, null };
+    public const int Lawn = 0, Foliage = 1, Evergreen = 2;
+
+    public static Color Pick(char ch, Color bloom, int kind = Lawn)
     {
         bool snow = Weather == 2, rain = Weather == 1;
+        int i = "glG".IndexOf(ch);
+        if (i >= 0) return C(snow ? Frost[i] : kind == Foliage ? Leaves[Season][i] : kind == Evergreen ? Leaves[1][i] : Grass[Season][i]);
         switch (ch)
         {
-            case 'g': return C(snow ? 0xC9DCE6 : 0x4FA045);
-            case 'l': return C(snow ? 0xFFFFFF : 0x79C75F);
-            case 'G': return C(snow ? 0x8FB0BC : 0x35773A);
             case 'b': return C(0x8A5A36);
             case 'B': return C(0x67412A);
             case 'r': return C(0xE04848);
@@ -51,10 +63,10 @@ static class Scene
             if (y < 0 || y >= Rows || c.IsEmpty) return;
             using (var b = new SolidBrush(c)) G.FillRectangle(b, x * S, H - (Rows - y) * S, S, S);
         }
-        public void Stamp(string[] art, int ox, int oy, Color bloom)
+        public void Stamp(string[] art, int ox, int oy, Color bloom, int kind = Lawn)
         {
             for (int y = 0; y < art.Length; y++)
-                for (int x = 0; x < art[y].Length; x++) if (art[y][x] != '.') Px(ox + x, oy + y, Pick(art[y][x], bloom));
+                for (int x = 0; x < art[y].Length; x++) if (art[y][x] != '.') Px(ox + x, oy + y, Pick(art[y][x], bloom, kind));
         }
     }
 
@@ -81,8 +93,8 @@ static class Scene
                         case 3: art = Mushroom; break;
                         case 4: case 5: case 6: art = Flower; break;
                     }
-                    if (art == null || Weather == 2 && (art == Flower || art == Mushroom)) continue;
-                    c.Stamp(art, x, rows - (Meadow ? 2 : 0) - art.Length, bloom[r / 10 % 5]);
+                    if (art == null || (Weather == 2 || Season == 3) && (art == Flower || art == Mushroom)) continue;
+                    c.Stamp(art, x, rows - (Meadow ? 2 : 0) - art.Length, bloom[r / 10 % 5], art == Fir ? Evergreen : art == Tree || art == Bush ? Foliage : Lawn);
                 }
             if (Meadow)
                 for (int x = 0; x < cols; x++)
@@ -104,9 +116,10 @@ static class Scene
         time += dt;
         int h = free.Height, rows = h / s, hour = DateTime.Now.Hour;
         bool night = hour < 7 || hour >= 20;
-        string gk = string.Join(",", free, s, Meadow, Plants, Weather);
+        string gk = string.Join(",", free, s, Meadow, Plants, Weather, Season);
         if (gk != groundKey) { if (ground != null) ground.Dispose(); ground = Ground(free, s, h, rows); groundKey = gk; }
-        int step = Weather > 0 ? (int)(time * 10) : Clouds ? (int)(time * 2) : 0;
+        var fall = Plants && Weather == 0 ? Falling[Season] : null;      // Bluetenblaetter im Fruehling, Laub im Herbst
+        int step = Weather > 0 ? (int)(time * 10) : fall != null ? (int)(time * 6) : Clouds ? (int)(time * 2) : 0;
 
         win.Draw(string.Join(",", gk, step, Clouds, Sky, night), () =>
         {
@@ -129,6 +142,14 @@ static class Scene
                     }
                 }
                 g.DrawImageUnscaled(ground, 0, 0);
+                if (fall != null)
+                    for (int i = 0; i < cols / 14; i++)
+                    {
+                        uint r = Hash(i + 700);
+                        double y = (r % 97 + time * (2.2 + r % 3 * .6)) % (rows + 2);
+                        int x = (int)((r >> 8) % (uint)cols) + (int)Math.Round(Math.Sin(time * 1.4 + r % 11) * 2);
+                        c.Px(x, (int)y, C(fall[r % 3]));
+                    }
                 if (Weather > 0)
                     for (int i = 0; i < cols / 7; i++)
                     {
