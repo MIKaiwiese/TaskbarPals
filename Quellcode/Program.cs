@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("TaskbarPals")]
 [assembly: AssemblyProduct("TaskbarPals")]
-[assembly: AssemblyVersion("1.3.1.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
+[assembly: AssemblyVersion("1.4.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
 
 enum Act { Idle, Walk, Run, Sit, Sleep, Eat, Happy }
 
@@ -64,7 +64,7 @@ partial class App : ApplicationContext
     readonly List<Item> items = new List<Item>();
     readonly Random rnd = new Random();
     readonly NotifyIcon tray = new NotifyIcon();
-    readonly ContextMenuStrip menu = new ContextMenuStrip();
+    readonly ContextMenuStrip menu = new PetMenu();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
     double last, saveIn = 60; int tick; bool hidden, onlyFree, visible; int size;   // size 0 = automatisch
@@ -145,7 +145,8 @@ partial class App : ApplicationContext
         StepCryo();
         StepAdventures();
         bool home = visible && !viewAdv;
-        bool raise = tick % 6 == 0;       // regelmaessig wieder ueber die Taskleiste holen, auch waehrend ein Menue offen ist
+        // Regelmaessig wieder ueber die Taskleiste holen, auch waehrend ein Menue offen ist. Hat sie sich gerade davorgeschoben: sofort
+        bool raise = tick % 6 == 0 || visible && Native.Covered();
         if (visible)
         {
             int s = Scale();
@@ -750,7 +751,7 @@ partial class App : ApplicationContext
             Directory.CreateDirectory(Dir);
             var ci = CultureInfo.InvariantCulture;
             var lines = new List<string> { "v1\t" + size + "\t" + onlyFree + "\t" + DateTime.UtcNow.Ticks + "\t" + Sounds.Mode + "\t" + Sounds.Volume + "\t" + cannibal + "\t" + breed + "\t" + Scene.Meadow + "\t" + Scene.Plants + "\t" + Scene.Clouds + "\t" + Scene.Sky + "\t" + Scene.Weather + "\t" + manual + "\t" + Farm.On + "\t" + Scene.SeasonSetting + "\t" + Farm.Style + "\t" + Updater.Repo };
-            lines[0] += "\t" + string.Join("\t", BarButtons.Side, BarButtons.Dice, dropMinutes, dropIn.ToString("0", ci), breedMax, Cryo.Auto, Cryo.Start, Cryo.Manual, Cryo.SkipUntil.Ticks);
+            lines[0] += "\t" + string.Join("\t", BarButtons.Side, BarButtons.Dice, dropMinutes, dropIn.ToString("0", ci), breedMax, Cryo.Auto, Cryo.Start, Cryo.Manual, Cryo.SkipUntil.Ticks, dropLoad);
             // letzte Spalte: Nummer des Abenteuers, -1 = zu Hause
             lines.AddRange(Everyone.Select(p => { int trip = advs.FindIndex(a => a.Party.Contains(p)); return string.Join("\t", p.Kind.Id, p.Name.Replace('\t', ' '), p.Food.ToString("0.00", ci), p.Joy.ToString("0.00", ci), p.Starve.ToString("0", ci), p.Dead.Replace('\t', ' '), p.X.ToString("0", ci),
                 p.Age.ToString("0", ci), p.Main.ToArgb(), p.Pattern.ToArgb(), p.Parents.Replace('\t', ' '), p.Level, p.Xp.ToString("0.0", ci), trip >= 0, p.Hp.ToString("0.0", ci), p.GearKey, p.Home, trip); }));
@@ -793,6 +794,7 @@ partial class App : ApplicationContext
                 dropMinutes = Math.Max(0, Math.Min(1440, int.Parse(head[20]))); dropIn = double.Parse(head[21], ci); breedMax = Math.Max(2, Math.Min(MaxPets, int.Parse(head[22])));
                 Cryo.Auto = bool.Parse(head[23]); Cryo.Start = Math.Max(0, Math.Min(Cryo.Starts.Length - 1, int.Parse(head[24]))); Cryo.Manual = bool.Parse(head[25]); Cryo.SkipUntil = new DateTime(long.Parse(head[26]));
             }
+            if (head.Length > 27) dropLoad = Math.Max(0, Math.Min(2, int.Parse(head[27])));
             var saved = new DateTime(long.Parse(head[3]), DateTimeKind.Utc);
             double hours = Math.Max(0, (DateTime.UtcNow - saved - Cryo.Frozen(saved.ToLocalTime(), DateTime.Now)).TotalHours);      // im Kryoschlaf wird niemand hungrig
             foreach (var l in lines.Skip(1))
@@ -864,6 +866,7 @@ static class Program
     {
 #if SHEET
         if (args[0] == "app") { Application.EnableVisualStyles(); App.TestAll(args[1]); return; }
+        if (args[0] == "bar") { Application.EnableVisualStyles(); App.TestBar(args[1]); return; }
         if (args[0] == "leak") { Application.EnableVisualStyles(); App.TestLeak(args[1]); return; }
         if (args[0] == "speed") { Application.EnableVisualStyles(); App.TestSpeed(args[1]); return; }
         if (args[0] == "old") { Application.EnableVisualStyles(); App.TestOld(args[1]); return; }

@@ -289,10 +289,15 @@ partial class App
 
     void DropItems(ToolStripItemCollection c)
     {
-        c.Add(Info(Cryo.On ? "Pause während des Kryoschlafs" : dropMinutes == 0 ? "Zurzeit fliegt kein Flugzeug" : "Nächstes Flugzeug: " + Wait(dropIn), Icons.Get("clock")));
+        c.Add(Info(Cryo.On ? "Pause während des Kryoschlafs" : dropMinutes == 0 ? "Zurzeit fliegt kein Flugzeug" : "Nächstes Flugzeug: " + Wait(dropIn), Icons.Get(dropLoad == 1 ? "bomb" : "plane")));
         var now = Mi(callIn > 0 ? "Flugzeug rufen (wieder " + Wait(callIn) + ")" : "Flugzeug jetzt rufen", "plane", () => { if (callIn <= 0 && plane == null) { if (viewAdv) Switch(null); Launch(Scale()); } });
         now.Enabled = callIn <= 0 && plane == null && visible && !Cryo.On && crates.Count < MaxCrates; c.Add(now);
         c.Add(Line());
+        c.Add(Info("Was wird abgeworfen?", Icons.Get("drop")));
+        string[] loads = { "Kisten", "Bomben (Klick entschärft)", "Zufällig: Kisten oder Bomben" };
+        for (int i = 0; i < 3; i++) { int v = i; c.Add(Option(loads[i], dropLoad == i, () => dropLoad = v)); }
+        c.Add(Line());
+        c.Add(Info("Wie oft?", Icons.Get("clock")));
         int[] steps = { 5, 10, 15, 30, 60, 120 };
         Action<int> set = m => { dropMinutes = m; dropIn = m * 60; };
         foreach (int m in steps) { int v = m; c.Add(Option(m < 60 ? "Alle " + m + " Minuten" : m == 60 ? "Jede Stunde" : "Alle " + m / 60 + " Stunden", dropMinutes == m, () => set(v))); }
@@ -428,12 +433,14 @@ partial class App
             foreach (var n in Icons.Names) { g.DrawImage(Icons.Get(n), new Rectangle(i % 10 * 60 + 4, i / 10 * 60 + 4, 52, 52)); i++; }
             b.Save(Path.Combine(dir, "icons.png"));
         }
-        using (var b = new Bitmap(900, 330)) using (var g = Graphics.FromImage(b))
+        using (var b = new Bitmap(900, 335)) using (var g = Graphics.FromImage(b))
         {
             g.Clear(Color.FromArgb(120, 170, 220));
             using (var p = Crate.Plane(4, 1, 0)) g.DrawImageUnscaled(p, 10, 10); using (var p = Crate.Plane(4, -1, 1)) g.DrawImageUnscaled(p, 130, 10);
             int x = 10; foreach (char k in "fsgbxp") { using (var c = Crate.Draw(k, false, 4)) g.DrawImageUnscaled(c, x, 70); using (var c = Crate.Draw(k, true, 4)) g.DrawImageUnscaled(c, x + 70, 98); x += 145; }
             x = 0; foreach (var id in new[] { "cat", "trex", "rock", "unicorn", "bat" }) { using (var c = Art.ToBitmap(Art.Freeze(Art.Pet(Species.Find(id), 24, x % 2 == 0 ? 1 : -1, 0, false, true, true, false, 1, ' '), x == 136 ? 8 : -1), 4, 0)) g.DrawImageUnscaled(c, x, 150); x += 136; }
+            using (var n = Crate.DrawBomb(false, false, 4)) g.DrawImageUnscaled(n, 700, 10); using (var n = Crate.DrawBomb(true, false, 4)) g.DrawImageUnscaled(n, 750, 10); using (var n = Crate.DrawBomb(true, true, 4)) g.DrawImageUnscaled(n, 800, 10);
+            for (int f = 0; f < 6; f++) using (var n = Crate.DrawBoom(f, 4)) g.DrawImageUnscaled(n, f * 140, 245);
             using (var n = Crate.Note("Futterkiste: 2× Karotte, 1× Torte", 14)) g.DrawImageUnscaled(n, 260, 20);
             using (var n = BarButtons.Paint("paw", 40, false)) g.DrawImageUnscaled(n, 600, 15); using (var n = BarButtons.Paint("dice", 40, true)) g.DrawImageUnscaled(n, 645, 15);
             b.Save(Path.Combine(dir, "drop.png"));
@@ -456,6 +463,23 @@ partial class App
         Bag.Foods.Clear();
         foreach (char k in "fsgbxp") { var c = new Crate { Kind = k, X = 500 }; app.crates.Add(c); int before = app.Population; app.Open(c, null); Check("Kiste " + k + ": " + c.Text, c.Opened && c.Text != "" && (k != 'p' || app.Population == before + 1)); }
         app.Run(.1); foreach (var c in app.crates) c.Age = 99; app.Run(.1); Check("Kisten räumen sich weg", app.crates.Count == 0 && app.notes.Count == 0);
+        // Bomben: Flucht, Knall, Entschaerfen
+        {
+            int s = app.Scale(); Farm.On = false; foreach (var p in app.pets) app.Leave(p); app.visible = true; Bag.Foods.Clear();
+            var brave = app.Living.First(); brave.X = (Taskbar.Walk.Left + Taskbar.Walk.Right) / 2 + 5; brave.Joy = 80; brave.Do(Act.Sleep, 60);
+            var c = new Crate { Kind = '!', X = brave.X - 5, H = 5 }; app.crates.Add(c); int all0 = app.Population; double x0 = brave.X;
+            for (int i = 0; i < 400 && !c.Opened; i++) { app.visible = true; app.StepAirdrop(.03, s, true); app.StepPet(brave, .03, s); }
+            Check("Bombe: Tier wacht auf und läuft weg (" + (int)Math.Abs(brave.X - x0) + " px), Knall nach " + c.Landed.ToString("0.0") + " s, niemand fehlt: " + c.Text, c.Boom && brave.X - x0 > 30 && brave.Alive && app.Population == all0 && brave.Joy >= 69);
+            var d = new Crate { Kind = '!', X = c.X, Landed = 1 }; app.crates.Add(d); app.Open(d, null); for (int i = 0; i < 200; i++) app.StepAirdrop(.03, s, true); Check("Bombe: Klick entschärft, danach kein Knall: " + d.Text, d.Opened && !d.Boom);
+            foreach (var k in app.crates.ToList()) k.Age = 99; app.Run(.1);
+            foreach (int load in new[] { 0, 1, 2 })
+            {
+                app.dropLoad = load; int bombs = 0, boxes = 0;
+                for (int i = 0; i < 40; i++) { app.Launch(s); app.planeX = app.dropX; app.StepAirdrop(0, s, true); foreach (var k in app.crates.ToList()) { if (k.Bomb) bombs++; else boxes++; app.crates.Remove(k); k.Win.Dispose(); } app.plane.Dispose(); app.plane = null; }
+                Check("Ladung " + load + ": " + boxes + " Kisten, " + bombs + " Bomben", load == 0 ? bombs == 0 && boxes == 40 : load == 1 ? boxes == 0 && bombs == 40 : boxes > 5 && bombs > 5);
+            }
+            app.dropLoad = 0; app.callIn = 0; Farm.On = true;
+        }
         app.visible = true;
         if (app.bar)
         {
@@ -488,7 +512,7 @@ partial class App
         dropSave(app); var b2 = new App(); b2.timer.Stop();
         Check("Laden: Abenteuer und Gruppen wie vorher", b2.advs.Select(a => a.Quest.Id + ":" + string.Join(",", a.Party.Select(p => p.Name))).SequenceEqual(names));
         Check("Laden: gleich viele Tiere", b2.Population == all && b2.pets.Count == homeCount);
-        Check("Laden: Einstellungen", b2.dropMinutes == 45 && b2.breedMax == 13 && BarButtons.Side == 1 && !BarButtons.Dice && Cryo.Start == 4 && !Cryo.Auto);
+        Check("Laden: Einstellungen", b2.dropMinutes == 45 && b2.breedMax == 13 && b2.dropLoad == 2 && BarButtons.Side == 1 && !BarButtons.Dice && Cryo.Start == 4 && !Cryo.Auto);
         b2.tray.Dispose(); foreach (var p in b2.pets) p.Win.Dispose();
 
         // Ein Abenteuer zu Ende bringen: 20 Minuten nachholen
@@ -581,7 +605,7 @@ partial class App
         app.menuFor = app.pets[0]; app.Build(app.pets[0]); app.menu.Show(300, 60); app.Shot(app.menu, Path.Combine(dir, "pet.png")); app.menu.Close();
         app.menu.Close(); app.tray.Dispose(); File.WriteAllLines(Path.Combine(dir, "speed.txt"), report);
     }
-    static void dropSave(App a) { a.dropMinutes = 45; a.breedMax = 13; BarButtons.Side = 1; BarButtons.Dice = false; Cryo.Start = 4; a.Save(); a.dropMinutes = 1; a.breedMax = 20; BarButtons.Side = 0; BarButtons.Dice = true; Cryo.Start = 2; Bag.Foods.Clear(); }
+    static void dropSave(App a) { a.dropMinutes = 45; a.dropLoad = 2; a.breedMax = 13; BarButtons.Side = 1; BarButtons.Dice = false; Cryo.Start = 4; a.Save(); a.dropMinutes = 1; a.dropLoad = 0; a.breedMax = 20; BarButtons.Side = 0; BarButtons.Dice = true; Cryo.Start = 2; Bag.Foods.Clear(); }
     static void Shot2(App app, string dir, string name)
     {
         app.Shot(app.menu, Path.Combine(dir, name + ".png")); int i = 0;
@@ -616,6 +640,7 @@ partial class App
         app.Run(3); report.Add("Tiere " + app.Population + ", Leiste sichtbar " + app.visible + ", frei " + Taskbar.Free);
         part("Zu Hause", 300, step);
         part("Airdrop", 4, () => { app.Launch(app.Scale()); for (int i = 0; i < 40; i++) step(); foreach (var c in app.crates.ToList()) { c.H = 0; c.Landed = 1; app.Open(c, null); c.Age = 7; } if (app.plane != null) { app.plane.Dispose(); app.plane = null; } step(); });
+        part("Bomben", 6, () => { var c = new Crate { Kind = '!', X = Taskbar.Walk.Left + 900, Landed = 3.8 }; app.crates.Add(c); for (int i = 0; i < 25; i++) step(); c.Age = 7; step(); });
         part("Ball", 20, () => { app.Throw(); step(); foreach (var i in app.items.ToList()) app.Drop(i); step(); });
         part("Tier dazu und weg", 20, () => { var p = app.NewPet(Species.All[0]); step(); app.Remove(p); });
         part("Hauptmenü", 40, () => { app.Build(null); app.menu.Show(300, 60); Application.DoEvents(); app.menu.Close(); });
@@ -627,6 +652,43 @@ partial class App
         app.Begin(app.Living.Where(p => !p.Baby).Take(3).ToList(), QuestDef.All[0]);
         part("Abenteuer im Bild", 300, step); app.Switch(null); part("Abenteuer im Hintergrund", 200, step);
         app.tray.Dispose();
+    }
+}
+
+// Fehler aus dem Video vom 22.12.2026: Leiste mit offenem Windows-Kontextmenue, eigenes Menue und Taskleiste vor den Tieren
+partial class App
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+    public static void TestBar(string dir)
+    {
+        Dir = Path.Combine(dir, "save-bar"); if (Directory.Exists(Dir)) Directory.Delete(Dir, true);
+        Cryo.Auto = false; Sounds.Mode = 0; var app = new App(); app.timer.Stop(); app.Run(4);
+        var tray = Native.FindWindow("Shell_TrayWnd", null); var gap = Taskbar.Gap; report.Add("Lücke " + gap);
+        var clock = System.Diagnostics.Stopwatch.StartNew(); for (int i = 0; i < 1000; i++) Native.Covered(); report.Add("Nachsehen, ob verdeckt: " + (clock.Elapsed.TotalMilliseconds / 1000).ToString("0.000") + " ms");
+
+        // Taskleiste schiebt sich davor: nach einem Takt muessen wir wieder vorn sein, egal in welchem Takt
+        int seen = 0, late = 0;
+        for (int i = 0; i < 12; i++) { Native.SetWindowPos(tray, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10); if (Native.Covered()) seen++; app.Step(); if (Native.Covered()) late++; Application.DoEvents(); }
+        Check("Taskleiste davor (" + seen + " von 12 mal): nach einem Takt noch verdeckt: " + late, seen > 6 && late == 0);
+
+        // Eigenes Menue: kein Symbol in der Leiste, also bleibt die Luecke gleich
+        app.Build(null); app.menu.Show(new Point(gap.Left + 300, gap.Top - 4), ToolStripDropDownDirection.AboveRight); Native.SetForegroundWindow(app.menu.Handle);
+        bool same = true; clock.Restart(); while (clock.Elapsed.TotalSeconds < 6) { app.Run(.1); same &= Taskbar.Gap == gap; }
+        Check("Eigenes Menü offen (" + app.menu.Visible + "): Lücke bleibt " + Taskbar.Gap, same && app.menu.Visible); app.menu.Close(); app.Run(.3);
+
+        // Kontextmenue von Windows
+        var old = Cursor.Position; int y = gap.Top + gap.Height / 4, x = gap.Right - 60;
+        while (x > gap.Left + 400 && GetAncestor(WindowFromPoint(new Point(x, y)), 2) != tray) x -= 7;
+        if (x <= gap.Left + 400) report.Add("UEBERSPRUNGEN: keine freie Stelle auf der Leiste gefunden");
+        else
+        {
+            Cursor.Position = new Point(x, y); mouse_event(8, 0, 0, 0, IntPtr.Zero); mouse_event(16, 0, 0, 0, IntPtr.Zero);
+            same = true; clock.Restart(); while (clock.Elapsed.TotalSeconds < 6) { app.Run(.1); same &= Taskbar.Gap == gap; }
+            using (var b = new Bitmap(gap.Right, 160)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, gap.Bottom - 160, 0, 0, b.Size); b.Save(Path.Combine(dir, "context.png")); }
+            SendKeys.SendWait("{ESC}"); Cursor.Position = old;
+            Check("Windows-Kontextmenü offen: Lücke bleibt " + Taskbar.Gap, same);
+        }
+        app.tray.Dispose(); File.WriteAllLines(Path.Combine(dir, "bar.txt"), report);
     }
 }
 #endif

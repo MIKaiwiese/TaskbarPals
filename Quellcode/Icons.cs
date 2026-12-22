@@ -19,6 +19,7 @@ static class Icons
         { "sword",   ".........ww/........wwm/.......wwm./......wwm../.....wwm.../y...wwm..../yy.wwm...../.yywm....../..yyy....../.nnyyy...../nnn..yy...." },
         { "book",    "vvvvvvvvvv./vpvvvvvvvvv/vpvvyyyvvvv/vpvvyyyvvvv/vpvvvvvvvvv/vpvvvvvvvvv/vpvvvvvvvvv/vpvvvvvvvvv/vwwwwwwwwww/vwwwwwwwwww/.vvvvvvvvvv" },
         { "drop",    "...rrwrr.../.rrwwwwwrr./rrrwwwwwrrr/rrrwwwwwrrr/m..m...m..m/.m..m.m..m./..ooooooo../..onnynno../..oyyyyyo../..onnynno../..ooooooo.." },
+        { "bomb",    "........yr./.......n.y./......n..../....mmm..../...mmmmm.../..mmwmmmm../..mwmmmmm../..mmmmmmm../..mmmmmmm../...mmmmm.../....mmm...." },
         { "plane",   "rr........./rrr..cc..../wwwwwwwwww./wrrrrrrrrww/.wwmmmmwww./...mmmm..../....mmm...." },
         { "snow",    ".....c...../..c..c..c../...c.c.c.../....ccc..../.c.c.w.c.c./ccccwwwcccc/.c.c.w.c.c./....ccc..../...c.c.c.../..c..c..c../.....c....." },
         { "tree",    "...ggggg.../..ggggggg../.ggrggggrg./.ggggggggg./ggggrgggggg/ggggggggrgg/.ggrgggggg./...ggngg.../....nnn..../....nnn..../...nnnnn..." },

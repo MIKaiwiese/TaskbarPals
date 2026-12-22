@@ -57,6 +57,18 @@ static class Native
         for (var h = GetWindow(top, 2); h != IntPtr.Zero && n < 5000; h = GetWindow(h, 2), n++) if (set.Contains(h)) return true;
         return false;
     }
+    // Liegt eines unserer sichtbaren Fenster gerade hinter der Taskleiste? Wird jeden Takt gefragt, sieht deshalb nur die
+    // wenigen Fenster an, die wie wir immer im Vordergrund sind.
+    public static bool Covered()
+    {
+        int n = 0;
+        for (var h = GetWindow(FindWindow("Shell_TrayWnd", null), 2); h != IntPtr.Zero && n < 500; h = GetWindow(h, 2), n++)
+        {
+            if (Overlay.All.Contains(h)) { if (IsWindowVisible(h)) return true; }
+            else if ((GetWindowLong(h, -20) & 0x8) == 0) return false;
+        }
+        return false;
+    }
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -91,6 +103,9 @@ class Overlay : Form
 {
     static readonly IntPtr TopMostHandle = new IntPtr(-1);
     string lastKey; Point lastPos; bool through, shown;
+    public static readonly HashSet<IntPtr> All = new HashSet<IntPtr>();
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); All.Add(Handle); }
+    protected override void OnHandleDestroyed(EventArgs e) { All.Remove(Handle); base.OnHandleDestroyed(e); }
 
     public Overlay()
     {
@@ -139,6 +154,12 @@ class Overlay : Form
     }
 }
 
+// Ohne TOOLWINDOW bekommt das Menue beim Oeffnen ein eigenes Symbol in der Taskleiste, und alles daneben verrutscht
+class PetMenu : ContextMenuStrip
+{
+    protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle = (cp.ExStyle | 0x80) & ~0x40000; return cp; } }
+}
+
 static class Taskbar
 {
     public static Rectangle Bounds, Walk, Free, Gap;   // ganze Leiste / erlaubter Laufbereich / freie Flaeche ohne und mit Platz fuer unsere Knoepfe
@@ -166,6 +187,9 @@ static class Taskbar
                                 var r = e.Cached.BoundingRectangle;
                                 if (!r.IsEmpty && r.Width > 0 && r.Width < Bounds.Width / 2) list.Add(new Rectangle((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height));
                             }
+                        // Solange das Kontextmenue der Leiste offen ist, meldet Windows gar keine Knoepfe: dann gilt der letzte Stand,
+                        // sonst hielten wir die ganze Leiste fuer frei und legten uns ueber Start und App-Symbole
+                        if (list.Count == 0 && buttons.Length > 1) { Thread.Sleep(500); continue; }
                         Native.RECT n;
                         IntPtr note = Native.FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null);
                         if (note != IntPtr.Zero && Native.GetWindowRect(note, out n) && n.R > n.L) list.Add(n.ToRect());
