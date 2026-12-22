@@ -41,6 +41,7 @@ static class AdvView
     static readonly Dictionary<int, Bitmap> chunks = new Dictionary<int, Bitmap>(); static string chunkKey;
     static readonly Dictionary<string, Bitmap> sprites = new Dictionary<string, Bitmap>();
     static Font font; static int fontFor; static int frameNo;
+    public static string Note = "";       // hinter dem Titel, zum Beispiel " (2/3)"
     public static Action Home = () => { }, Away = () => { }, Menu = () => { };
 
     static Color PlantColor(char ch, Biome b, uint r)
@@ -183,12 +184,12 @@ static class AdvView
 
             // Anzeige links: Auftrag, Fortschritt, Landschaft
             string place = Adventure.BiomeNames[Adventure.BiomeAt(a.Seed, a.X)];
-            Text(g, a.Quest.Title, 6, 1, Color.White);
+            Text(g, a.Quest.Title + Note, 6, 1, Color.White);
             if (a.Quest.Minutes > 0) Bar(g, 9, h / 2 - 1, 130, 4, a.Progress, Color.Gold); else Text(g, (int)(a.X / 10) + " m", 6, h * .33f, Color.Gold);
             Text(g, place, 6, h - font.Height - 2, Color.Gainsboro);
-            if (w > 1100 && Adventure.Log.Count > 0)
+            if (w > 1100 && a.LastSay != null)
             {
-                string last = Adventure.Log[Adventure.Log.Count - 1]; last = last.Substring(last.IndexOf("  ") + 2);
+                string last = a.LastSay;
                 Text(g, last, w - g.MeasureString(last, font).Width - 6, 1, Color.White);
             }
         }

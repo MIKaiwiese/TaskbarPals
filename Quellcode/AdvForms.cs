@@ -63,7 +63,7 @@ static class AdvForms
     }
 
     static Form book;
-    public static void Book(IEnumerable<Pet> home, Adventure adv)
+    public static void Book(IEnumerable<Pet> home, List<Adventure> advs)
     {
         if (book != null) book.Close();
         var f = book = Window("Abenteuerbuch", 760, 480);
@@ -71,10 +71,10 @@ static class AdvForms
         var tabs = new TabControl { Dock = DockStyle.Fill };
         Action<string, Control> page = (title, c) => { var t = new TabPage(title); c.Dock = DockStyle.Fill; t.Controls.Add(c); tabs.TabPages.Add(t); };
 
-        var team = List("Name", 170, "Art", 110, "Stufe", 60, "Erfahrung", 110, "Wo", 120);
-        var away = adv == null ? new List<Pet>() : adv.Party;
+        var team = List("Name", 170, "Art", 110, "Stufe", 60, "Erfahrung", 110, "Wo", 190);
+        var away = advs.SelectMany(a => a.Party).ToList();
         foreach (var p in away.Concat(home.Where(x => x.Alive)).OrderByDescending(x => x.Level))
-            Row(team, App.Portrait(p.Look, p.Gear), p.Name, p.Kind.Title, p.Level.ToString(), (int)p.Xp + " / " + (int)Adventure.Need(p.Level), away.Contains(p) ? "auf Abenteuer" : p.Home > 0 ? "im Haus" : "zu Hause");
+            Row(team, App.Portrait(p.Look, p.Gear), p.Name, p.Kind.Title, p.Level.ToString(), (int)p.Xp + " / " + (int)Adventure.Need(p.Level), away.Contains(p) ? advs.First(a => a.Party.Contains(p)).Quest.Title : p.Home > 0 ? "im Haus" : "zu Hause");
         page("Tiere", team);
 
         var food = List("Essen", 170, "Vorrat", 60, "Fundort", 120, "Wirkung zu Hause", 220);

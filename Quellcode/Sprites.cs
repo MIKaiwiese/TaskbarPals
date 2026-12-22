@@ -566,6 +566,27 @@ static class Art
         return g;
     }
 
+    // Eiskapsel um ein fertiges Bild. glint: Spalte des wandernden Glitzerns, -1 = keins
+    public static Color[,] Freeze(Color[,] g, int glint)
+    {
+        int rows = g.GetLength(1), x0 = 5, x1 = W - 6, y0 = Math.Max(0, rows - 19), y1 = rows - 1;
+        var o = (Color[,])g.Clone();
+        for (int x = x0; x <= x1; x++)
+            for (int y = y0; y <= y1; y++)
+            {
+                int dx = Math.Min(x - x0, x1 - x), dy = y - y0;
+                if (dx + dy < 3) { if (y <= y1 - 2) o[x, y] = Color.Empty; continue; }              // oben abgerundet
+                bool edge = dx == 0 || dy == 0 || dx + dy == 3, foot = y >= y1 - 1, shine = glint >= 0 && Math.Abs(x - x0 - glint + (y - y0) / 2) < 2;
+                var c = g[x, y];
+                if (foot) o[x, y] = y == y1 ? Line : dx % 4 == 1 ? Color.FromArgb(110, 224, 240) : Color.FromArgb(120, 130, 150);
+                else if (edge) o[x, y] = Color.FromArgb(200, 240, 255);
+                else if (shine) o[x, y] = c.IsEmpty ? Color.FromArgb(170, 235, 250, 255) : Mix(c, Color.White, .7);
+                else o[x, y] = c.IsEmpty ? Color.FromArgb(120, 130, 205, 240) : Mix(c, Color.FromArgb(120, 200, 245), .38);
+            }
+        return o;
+    }
+    static Color Mix(Color a, Color b, double f) { return Color.FromArgb(255, (int)(a.R + (b.R - a.R) * f), (int)(a.G + (b.G - a.G) * f), (int)(a.B + (b.B - a.B) * f)); }
+
     // Ausschnitt um den Kopf, zum Beispiel fuer das Hausfenster. Mit Hut etwas hoeher, damit er zu sehen ist.
     public static Color[,] Head(Species s, string[] gear, bool shut, int w, int h)
     {

@@ -23,6 +23,36 @@ static class Native
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern IntPtr BeginDeferWindowPos(int n);
+    [DllImport("user32.dll")] static extern IntPtr DeferWindowPos(IntPtr d, IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
+    [DllImport("user32.dll")] static extern bool EndDeferWindowPos(IntPtr d);
+
+    // Viele Fenster in einem Rutsch ganz nach oben, einzeln dauert das bei 99 Tieren zu lange. Das letzte liegt danach oben.
+    public static void RaiseAll(List<IntPtr> list)
+    {
+        if (list.Count == 0) return;
+        var d = BeginDeferWindowPos(list.Count); var after = new IntPtr(-1);
+        for (int i = list.Count - 1; i >= 0 && d != IntPtr.Zero; i--) { d = DeferWindowPos(d, list[i], after, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200); after = list[i]; }
+        if (d != IntPtr.Zero) EndDeferWindowPos(d);
+    }
+    // Viele Fenster in einem Rutsch verschieben
+    public static readonly List<KeyValuePair<IntPtr, Point>> Moves = new List<KeyValuePair<IntPtr, Point>>();
+    public static void FlushMoves()
+    {
+        if (Moves.Count == 0) return;
+        var d = BeginDeferWindowPos(Moves.Count);
+        foreach (var m in Moves) if (d != IntPtr.Zero) d = DeferWindowPos(d, m.Key, IntPtr.Zero, m.Value.X, m.Value.Y, 0, 0, 0x1 | 0x4 | 0x8 | 0x10 | 0x200 | 0x400);
+        if (d != IntPtr.Zero) EndDeferWindowPos(d);
+        Moves.Clear();
+    }
+    // Liegt eines dieser Fenster unter dem Fenster top?
+    public static bool AnyBelow(IntPtr top, HashSet<IntPtr> set)
+    {
+        int n = 0;
+        for (var h = GetWindow(top, 2); h != IntPtr.Zero && n < 5000; h = GetWindow(h, 2), n++) if (set.Contains(h)) return true;
+        return false;
+    }
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -79,9 +109,11 @@ class Overlay : Form
         base.WndProc(ref m);
     }
 
-    public void Draw(string key, Func<Bitmap> make, int x, int y)
+    // keep: das Bild gehoert dem Aufrufer und wird nicht freigegeben. later: Verschieben erst mit Native.FlushMoves
+    public void Draw(string key, Func<Bitmap> make, int x, int y, bool keep = false, bool later = false)
     {
-        if (key != lastKey) { using (var b = make()) Native.Blit(Handle, b, x, y); lastKey = key; }
+        if (key != lastKey) { var b = make(); Native.Blit(Handle, b, x, y); if (!keep) b.Dispose(); lastKey = key; }
+        else if (later && (lastPos.X != x || lastPos.Y != y)) Native.Moves.Add(new KeyValuePair<IntPtr, Point>(Handle, new Point(x, y)));
         else if (lastPos.X != x || lastPos.Y != y) Native.SetWindowPos(Handle, IntPtr.Zero, x, y, 0, 0, 0x1 | 0x4 | 0x10);
         lastPos = new Point(x, y);
     }
@@ -91,6 +123,7 @@ class Overlay : Form
         shown = on;
         Native.SetWindowPos(Handle, TopMostHandle, 0, 0, 0, 0, (uint)(0x1 | 0x2 | 0x10 | (on ? 0x40 : 0x80)));
     }
+    public bool Showing { get { return shown; } }
     public void Raise() { if (shown) Native.SetWindowPos(Handle, TopMostHandle, 0, 0, 0, 0, 0x1 | 0x2 | 0x10); }
     public void RaiseBelow(IntPtr other) { if (shown) Native.SetWindowPos(Handle, other == IntPtr.Zero ? TopMostHandle : other, 0, 0, 0, 0, 0x1 | 0x2 | 0x10); }
     public void ClickThrough(bool on)
@@ -104,7 +137,7 @@ class Overlay : Form
 
 static class Taskbar
 {
-    public static Rectangle Bounds, Walk, Free;   // ganze Leiste / erlaubter Laufbereich
+    public static Rectangle Bounds, Walk, Free, Gap;   // ganze Leiste / erlaubter Laufbereich / freie Flaeche ohne und mit Platz fuer unsere Knoepfe
     static volatile Rectangle[] buttons = new Rectangle[0];   // Start, App-Symbole, Wetter, Uhr ...
 
     // Die klassischen Fenster-Rechtecke stimmen unter Windows 11 nicht, deshalb UI-Automation (eigener Thread, da langsam).
@@ -144,7 +177,7 @@ static class Taskbar
     }
 
     // false = Leiste gerade nicht sichtbar, dann verschwinden auch die Tiere
-    public static bool Update(bool onlyFree)
+    public static bool Update(bool onlyFree, int side = 0, int reserve = 0)
     {
         IntPtr tray = Native.FindWindow("Shell_TrayWnd", null);
         Native.RECT r;
@@ -161,6 +194,8 @@ static class Taskbar
             }
             if (Bounds.Right - at > best) gap = Rectangle.FromLTRB(at, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
+        Gap = gap;
+        if (!gap.IsEmpty) { gap.Width -= reserve; if (side == 0) gap.X += reserve; }
         Free = gap;
         if (onlyFree && !gap.IsEmpty) Walk = gap;
         var screen = Screen.FromRectangle(Bounds).Bounds;

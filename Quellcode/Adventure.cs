@@ -144,9 +144,15 @@ class Adventure
     double Average { get { return Party.Average(p => (double)p.Level); } }
     double Luck { get { return Bag.Bonus('l') + Party.Sum(p => Bag.Worn(p, 'l')); } }
 
+    public static bool Several;      // mehrere Abenteuer laufen: im Tagebuch steht dabei, zu welchem ein Eintrag gehoert
+    public string LastSay; public bool Rush; public int Alerted = -1;       // Rush: es wird Zeit nachgeholt, Alerted: fuer diesen Zug wurde der Spieler schon gerufen
     public void Say(string text)
     {
-        Log.Add(DateTime.Now.AddSeconds(-Lag).ToString("dd.MM. HH:mm") + "  " + text);
+        LastSay = text; Note((Several ? "[" + Quest.Title + "] " : "") + text, Lag);
+    }
+    public static void Note(string text, double lag = 0)
+    {
+        Log.Add(DateTime.Now.AddSeconds(-lag).ToString("dd.MM. HH:mm") + "  " + text);
         if (Log.Count > 200) Log.RemoveRange(0, Log.Count - 200);
     }
     void Float(string text, double x, Color c) { if (!Quiet) Fx.Add(new Floating { Text = text, X = x, Color = c }); }
