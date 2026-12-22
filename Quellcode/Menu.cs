@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
-// Alle Menues. Untermenues werden erst beim Aufklappen gefuellt, damit es auch mit 99 Tieren sofort da ist.
+// Alle Menues. Untermenues werden erst beim Aufklappen gefuellt, damit es auch mit vielen Tieren sofort da ist.
 partial class App
 {
     DateTime menuClosed; bool skipOpen; static Size iconSize = new Size(26, 26); static Font bold;
@@ -357,7 +357,7 @@ partial class App
         c.Add(Toggle("Nachwuchs bekommen", breed, () => breed = !breed));
         var most = Sub("Nachwuchs bis " + breedMax + " Tiere", "egg", x =>
         {
-            int[] steps = { 10, 20, 50, MaxPets };
+            int[] steps = { 5, 10, 15, MaxPets };
             foreach (int m in steps) { int v = m; x.Add(Option("Bis " + m + " Tiere", breedMax == m, () => breedMax = v)); }
             bool own = !steps.Contains(breedMax);
             x.Add(Option(own ? "Eigene Zahl: " + breedMax + " …" : "Eigene Zahl …", own, () => { var m = AskNumber("Nachwuchs bis zu wie vielen Tieren?", breedMax, 2, MaxPets); if (m != null) breedMax = m.Value; }));
@@ -488,7 +488,7 @@ partial class App
         dropSave(app); var b2 = new App(); b2.timer.Stop();
         Check("Laden: Abenteuer und Gruppen wie vorher", b2.advs.Select(a => a.Quest.Id + ":" + string.Join(",", a.Party.Select(p => p.Name))).SequenceEqual(names));
         Check("Laden: gleich viele Tiere", b2.Population == all && b2.pets.Count == homeCount);
-        Check("Laden: Einstellungen", b2.dropMinutes == 45 && b2.breedMax == 33 && BarButtons.Side == 1 && !BarButtons.Dice && Cryo.Start == 4 && !Cryo.Auto);
+        Check("Laden: Einstellungen", b2.dropMinutes == 45 && b2.breedMax == 13 && BarButtons.Side == 1 && !BarButtons.Dice && Cryo.Start == 4 && !Cryo.Auto);
         b2.tray.Dispose(); foreach (var p in b2.pets) p.Win.Dispose();
 
         // Ein Abenteuer zu Ende bringen: 20 Minuten nachholen
@@ -568,25 +568,65 @@ partial class App
     {
         Dir = Path.Combine(dir, "save99"); if (Directory.Exists(Dir)) Directory.Delete(Dir, true);
         Cryo.Auto = false; Sounds.Mode = 0; var app = new App(); app.timer.Stop(); app.Run(3);
-        // 99 Tiere
-        app.AddRandom(200); Check("Nicht mehr als 99 Tiere: " + app.Population, app.Population == 99);
+        // Volle Leiste
+        app.AddRandom(200); Check("Nicht mehr als " + MaxPets + " Tiere: " + app.Population, app.Population == MaxPets);
         var clock = System.Diagnostics.Stopwatch.StartNew(); app.Run(2);
         foreach (var part in new Dictionary<string, Action> { { "Zeichnen", () => { foreach (var p in app.pets) { p.Clock += .033; app.DrawPet(p, app.Scale()); } } }, { "Hochholen", () => { Native.RaiseAll(app.pets.Where(p => p.Win.Showing).Select(p => p.Win.Handle).ToList()); } }, { "Logik", () => { foreach (var p in app.pets.ToList()) app.StepPet(p, .001, app.Scale()); } }, { "Treffen", () => app.Meet(app.Scale()) }, { "Haus", () => Farm.Draw(app.Scale(), app.Inside, app.Population, .033, IntPtr.Zero, false) }, { "Landschaft", () => Scene.Draw(.033, app.Scale(), IntPtr.Zero, false) }, { "Leiste", () => Taskbar.Update(false) } })
         { clock.Restart(); for (int i = 0; i < 15; i++) part.Value(); report.Add(part.Key + ": " + (clock.Elapsed.TotalMilliseconds / 15).ToString("0.0") + " ms"); }
         clock.Restart(); int n = 0; var own = new double[6]; var ev = new double[6]; var cnt = new int[6]; var lap = new System.Diagnostics.Stopwatch();
         while (clock.Elapsed.TotalSeconds < 5) { app.last = app.watch.Elapsed.TotalSeconds - .033; lap.Restart(); app.Step(); int k = app.tick % 6; own[k] += lap.Elapsed.TotalMilliseconds; lap.Restart(); Application.DoEvents(); ev[k] += lap.Elapsed.TotalMilliseconds; cnt[k]++; n++; }
         for (int k = 0; k < 6; k++) report.Add("Takt " + k + ": Step " + (own[k] / cnt[k]).ToString("0.0") + " ms, Nachrichten " + (ev[k] / cnt[k]).ToString("0.0") + " ms");
-        report.Add("99 Tiere: " + (5000.0 / n).ToString("0.0") + " ms je Takt (33 ms verfügbar), Bilder im Speicher " + sprites.Count + ", Arbeitsspeicher " + System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / 1048576 + " MB");
-        clock.Restart(); app.Build(null); app.menu.Show(300, 60); report.Add("Menü mit 99 Tieren: " + clock.ElapsedMilliseconds + " ms"); app.menu.Close();
+        report.Add(app.Population + " Tiere: " + (5000.0 / n).ToString("0.0") + " ms je Takt (33 ms verfügbar), Bilder im Speicher " + sprites.Count + ", Arbeitsspeicher " + System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / 1048576 + " MB");
+        clock.Restart(); app.Build(null); app.menu.Show(300, 60); report.Add("Menü mit allen Tieren: " + clock.ElapsedMilliseconds + " ms"); app.menu.Close();
         app.menuFor = app.pets[0]; app.Build(app.pets[0]); app.menu.Show(300, 60); app.Shot(app.menu, Path.Combine(dir, "pet.png")); app.menu.Close();
         app.menu.Close(); app.tray.Dispose(); File.WriteAllLines(Path.Combine(dir, "speed.txt"), report);
     }
-    static void dropSave(App a) { a.dropMinutes = 45; a.breedMax = 33; BarButtons.Side = 1; BarButtons.Dice = false; Cryo.Start = 4; a.Save(); a.dropMinutes = 1; a.breedMax = 20; BarButtons.Side = 0; BarButtons.Dice = true; Cryo.Start = 2; Bag.Foods.Clear(); }
+    static void dropSave(App a) { a.dropMinutes = 45; a.breedMax = 13; BarButtons.Side = 1; BarButtons.Dice = false; Cryo.Start = 4; a.Save(); a.dropMinutes = 1; a.breedMax = 20; BarButtons.Side = 0; BarButtons.Dice = true; Cryo.Start = 2; Bag.Foods.Clear(); }
     static void Shot2(App app, string dir, string name)
     {
         app.Shot(app.menu, Path.Combine(dir, name + ".png")); int i = 0;
         foreach (var m in app.menu.Items.OfType<ToolStripMenuItem>().Where(m => m.HasDropDownItems && m.Enabled).ToList()) { m.ShowDropDown(); app.Shot(m.DropDown, Path.Combine(dir, name + ++i + ".png")); m.HideDropDown(); }
         app.menu.Close();
+    }
+}
+#endif
+
+#if SHEET
+// Wachsen Fenster- oder Grafik-Handles? Windows erlaubt je Programm nur 10000, danach stuerzt es ab.
+// Der Spielstand liegt in dir/save-leak
+partial class App
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetGuiResources(IntPtr p, int kind);
+    public static void TestLeak(string dir)
+    {
+        Dir = Path.Combine(dir, "save-leak"); Sounds.Mode = 0;
+        var app = new App(); app.timer.Stop(); Cryo.Auto = false; Cryo.Manual = false; Sounds.Mode = 0; app.dropMinutes = 0;
+        var me = System.Diagnostics.Process.GetCurrentProcess();
+        Action<string, int, Action> part = (name, n, go) =>
+        {
+            for (int i = 0; i < 3; i++) go();      // Zwischenspeicher fuellen
+            GC.Collect(); GC.WaitForPendingFinalizers(); int g = GetGuiResources(me.Handle, 0), u = GetGuiResources(me.Handle, 1); me.Refresh(); int k = me.HandleCount;
+            for (int i = 0; i < n; i++) go();
+            int g1 = GetGuiResources(me.Handle, 0), u1 = GetGuiResources(me.Handle, 1);
+            GC.Collect(); GC.WaitForPendingFinalizers(); me.Refresh(); int g2 = GetGuiResources(me.Handle, 0), u2 = GetGuiResources(me.Handle, 1);
+            Check(string.Format("{0,-25} {1,4}x  GDI {2} -> {3} (aufgeräumt {4})  USER {5} -> {6} (aufgeräumt {7})  Kernel {8} -> {9}", name, n, g, g1, g2, u, u1, u2, k, me.HandleCount), g2 - g < Math.Max(20, n / 4) && u2 - u < Math.Max(20, n / 4));
+            File.WriteAllLines(Path.Combine(dir, "leak.txt"), report);
+        };
+        Action step = () => { app.last = app.watch.Elapsed.TotalSeconds - .05; app.Step(); Application.DoEvents(); };
+        app.Run(3); report.Add("Tiere " + app.Population + ", Leiste sichtbar " + app.visible + ", frei " + Taskbar.Free);
+        part("Zu Hause", 300, step);
+        part("Airdrop", 4, () => { app.Launch(app.Scale()); for (int i = 0; i < 40; i++) step(); foreach (var c in app.crates.ToList()) { c.H = 0; c.Landed = 1; app.Open(c, null); c.Age = 7; } if (app.plane != null) { app.plane.Dispose(); app.plane = null; } step(); });
+        part("Ball", 20, () => { app.Throw(); step(); foreach (var i in app.items.ToList()) app.Drop(i); step(); });
+        part("Tier dazu und weg", 20, () => { var p = app.NewPet(Species.All[0]); step(); app.Remove(p); });
+        part("Hauptmenü", 40, () => { app.Build(null); app.menu.Show(300, 60); Application.DoEvents(); app.menu.Close(); });
+        part("Tiermenü", 40, () => { app.menuFor = app.pets[0]; app.Build(app.pets[0]); app.menu.Show(300, 60); Application.DoEvents(); app.menu.Close(); });
+        part("Untermenüs", 12, () => { app.Build(null); app.menu.Show(300, 60); foreach (var m in app.menu.Items.OfType<ToolStripMenuItem>().Where(m => m.HasDropDownItems && m.Enabled).ToList()) { m.ShowDropDown(); Application.DoEvents(); m.HideDropDown(); } app.menu.Close(); });
+        part("Kryoschlaf", 10, () => { Cryo.Manual = !Cryo.Manual; for (int i = 0; i < 5; i++) step(); }); Cryo.Manual = false; step();
+        part("Speichern", 20, () => app.Save());
+        foreach (var a in app.advs.ToList()) app.EndAdventure(a, false);
+        app.Begin(app.Living.Where(p => !p.Baby).Take(3).ToList(), QuestDef.All[0]);
+        part("Abenteuer im Bild", 300, step); app.Switch(null); part("Abenteuer im Hintergrund", 200, step);
+        app.tray.Dispose();
     }
 }
 #endif

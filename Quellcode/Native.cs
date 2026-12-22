@@ -28,22 +28,26 @@ static class Native
     [DllImport("user32.dll")] static extern IntPtr DeferWindowPos(IntPtr d, IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
     [DllImport("user32.dll")] static extern bool EndDeferWindowPos(IntPtr d);
 
-    // Viele Fenster in einem Rutsch ganz nach oben, einzeln dauert das bei 99 Tieren zu lange. Das letzte liegt danach oben.
+    // Viele Fenster in einem Rutsch ganz nach oben, einzeln dauert das bei vielen Tieren zu lange. Das letzte liegt danach oben.
     public static void RaiseAll(List<IntPtr> list)
     {
         if (list.Count == 0) return;
-        var d = BeginDeferWindowPos(list.Count); var after = new IntPtr(-1);
+        var d = noBatch ? IntPtr.Zero : BeginDeferWindowPos(list.Count); var after = new IntPtr(-1);
         for (int i = list.Count - 1; i >= 0 && d != IntPtr.Zero; i--) { d = DeferWindowPos(d, list[i], after, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200); after = list[i]; }
         if (d != IntPtr.Zero) EndDeferWindowPos(d);
+        else { noBatch = true; foreach (var h in list) SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200); }
     }
-    // Viele Fenster in einem Rutsch verschieben
+    static bool noBatch;                       // Buendeln ging schief, ab dann einzeln
+    // Viele Fenster in einem Rutsch verschieben. Nur Flags aus der Doku zu DeferWindowPos: lehnt Windows ab, bleibt jedes Mal
+    // ein Handle liegen, und bei 10000 davon stuerzt das Programm ab (so in 1.3.0 mit 0x400).
     public static readonly List<KeyValuePair<IntPtr, Point>> Moves = new List<KeyValuePair<IntPtr, Point>>();
     public static void FlushMoves()
     {
         if (Moves.Count == 0) return;
-        var d = BeginDeferWindowPos(Moves.Count);
-        foreach (var m in Moves) if (d != IntPtr.Zero) d = DeferWindowPos(d, m.Key, IntPtr.Zero, m.Value.X, m.Value.Y, 0, 0, 0x1 | 0x4 | 0x8 | 0x10 | 0x200 | 0x400);
+        var d = noBatch ? IntPtr.Zero : BeginDeferWindowPos(Moves.Count);
+        foreach (var m in Moves) if (d != IntPtr.Zero) d = DeferWindowPos(d, m.Key, IntPtr.Zero, m.Value.X, m.Value.Y, 0, 0, 0x1 | 0x4 | 0x10 | 0x200);
         if (d != IntPtr.Zero) EndDeferWindowPos(d);
+        else { noBatch = true; foreach (var m in Moves) SetWindowPos(m.Key, IntPtr.Zero, m.Value.X, m.Value.Y, 0, 0, 0x1 | 0x4 | 0x10 | 0x200); }
         Moves.Clear();
     }
     // Liegt eines dieser Fenster unter dem Fenster top?

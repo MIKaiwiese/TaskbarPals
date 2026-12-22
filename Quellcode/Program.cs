@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("TaskbarPals")]
 [assembly: AssemblyProduct("TaskbarPals")]
-[assembly: AssemblyVersion("1.3.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
+[assembly: AssemblyVersion("1.3.1.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
 
 enum Act { Idle, Walk, Run, Sit, Sleep, Eat, Happy }
 
@@ -73,7 +73,7 @@ partial class App : ApplicationContext
     readonly List<Adventure> advs = new List<Adventure>();     // alle laufenden Abenteuer
     Adventure view, called;                    // view: gerade auf der Leiste zu sehen, null = zu Hause. called: hat zuletzt um einen Zug gebeten
     bool viewAdv { get { return view != null; } }
-    const int MaxPets = 99, MaxQuests = 9;
+    const int MaxPets = 20, MaxQuests = 9;
     int breedMax = 20;                         // Nachwuchs nur bis zu dieser Zahl, von Hand geht es bis MaxPets
     int BreedLimit { get { return Math.Min(MaxPets, breedMax); } }
     int Population { get { return Living.Count() + advs.Sum(a => a.Party.Count); } }
@@ -864,6 +864,7 @@ static class Program
     {
 #if SHEET
         if (args[0] == "app") { Application.EnableVisualStyles(); App.TestAll(args[1]); return; }
+        if (args[0] == "leak") { Application.EnableVisualStyles(); App.TestLeak(args[1]); return; }
         if (args[0] == "speed") { Application.EnableVisualStyles(); App.TestSpeed(args[1]); return; }
         if (args[0] == "old") { Application.EnableVisualStyles(); App.TestOld(args[1]); return; }
         if (args[0] == "click") { Application.EnableVisualStyles(); App.TestClicks(args[1]); return; }
