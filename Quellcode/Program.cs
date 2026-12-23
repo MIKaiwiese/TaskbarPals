@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("TaskbarPals")]
 [assembly: AssemblyProduct("TaskbarPals")]
-[assembly: AssemblyVersion("1.6.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
+[assembly: AssemblyVersion("1.7.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
 
 enum Act { Idle, Walk, Run, Sit, Sleep, Eat, Happy }
 
@@ -23,7 +23,7 @@ class Pet
     public double Left = 1, Clock, Speed, EmoteLeft, Cool; public char Emote = ' ';
     public const double GrowTime = 30 * 60;
     public double Age = 99999, BreedCool;      // Alter in Sekunden, Babys wachsen 30 Minuten
-    public string Parents = "";
+    public string Parents = ""; public int Id;                    // Id: Nummer im Familienbuch, 0 = noch keine
     public int Level = 1; public double Xp, Hp, HitT, LungeT;     // Abenteuerwerte
     public string Wield; public double WieldT;                     // Waffe der gerade benutzten Attacke, so lange noch zu sehen
     public readonly Status St = new Status();
@@ -507,6 +507,7 @@ partial class App : ApplicationContext
                 a.Do(Act.Happy, 2.5); b.Do(Act.Happy, 2.5);
                 char e = "hn!"[rnd.Next(3)]; a.Show(e, 2.5); b.Show(e, 2.5); Sounds.Ambient(a.Kind.Id);
                 a.Joy = Math.Min(100, a.Joy + 4); b.Joy = Math.Min(100, b.Joy + 4); TryGang(a, b);
+                if (e == 'h' && !CloseKin(KinOf(a), KinOf(b))) Flirt(a, b);
                 if (TryBirth(a, b)) return;
             }
     }
@@ -518,10 +519,12 @@ partial class App : ApplicationContext
         birthIn = 300; a.BreedCool = b.BreedCool = 900;
         Pet from = rnd.Next(2) == 0 ? a : b;                    // Art von einem Elternteil, Farbe gemischt von beiden
         string name = a.Name.Substring(0, (a.Name.Length + 1) / 2) + b.Name.Substring((b.Name.Length + 1) / 2).ToLower();
+        var taken = new HashSet<string>(Everyone.Select(q => q.Name)); string plain = name; for (int i = 2; taken.Contains(name); i++) name = plain + " " + i;      // Geschwister sollen verschieden heissen
         var k = AddPet(from.Kind, name);
         k.X = (a.X + b.X) / 2; k.Age = 0; k.Parents = a.Name + " und " + b.Name; k.Cool = 40;
         k.Main = Mix(a.Look.A, b.Look.A);
         k.Pattern = a.Pattern.IsEmpty || b.Pattern.IsEmpty ? from.Pattern : Mix(a.Pattern, b.Pattern);
+        Bear(k, a, b);
         a.Show('h', 3); b.Show('h', 3); k.Do(Act.Happy, 2.5); k.Show('h', 3);
         Sounds.Play("birth"); Save();
         return true;
@@ -689,10 +692,10 @@ partial class App : ApplicationContext
 
     void Feed(Pet p) { Feed(p, null); }
 
-    void Feed(Pet p, FoodDef treat)
+    void Feed(Pet p, FoodDef treat, bool free = false)      // free: nicht aus dem Vorrat
     {
         if (p.Meal != null || !p.Alive || Cryo.On || !pets.Contains(p)) return;
-        if (treat != null) { if (Bag.Count(Bag.Foods, treat.Id) < 1) return; Bag.Foods[treat.Id]--; Save(); }
+        if (treat != null && !free) { if (Bag.Count(Bag.Foods, treat.Id) < 1) return; Bag.Foods[treat.Id]--; Save(); }
         if (p.Home > 0)          // im Haus wird am Tisch gegessen
         {
             p.Food = Math.Min(100, p.Food + (treat == null ? 35 : treat.Fill)); p.Joy = Math.Min(100, p.Joy + (treat == null ? 5 : treat.Joy));
@@ -721,6 +724,7 @@ partial class App : ApplicationContext
     {
         if (p.Meal != null) Drop(p.Meal);
         foreach (var q in pets) if (q.Prey == p) q.Prey = null;
+        var gone = KinOf(p); if (gone.Gone == "") gone.Gone = "ausgezogen am " + DateTime.Now.ToString("dd.MM.yyyy");
         Retire(p); pets.Remove(p); p.Win.Dispose(); CleanGangs(); Save();
     }
 
@@ -775,12 +779,14 @@ partial class App : ApplicationContext
         try
         {
             Directory.CreateDirectory(Dir);
-            var ci = CultureInfo.InvariantCulture;
+            var ci = CultureInfo.InvariantCulture; foreach (var p in Everyone) KinOf(p); PruneKin();
             var lines = new List<string> { "v1\t" + size + "\t" + onlyFree + "\t" + DateTime.UtcNow.Ticks + "\t" + Sounds.Mode + "\t" + Sounds.Volume + "\t" + cannibal + "\t" + breed + "\t" + Scene.Meadow + "\t" + Scene.Plants + "\t" + Scene.Clouds + "\t" + Scene.Sky + "\t" + Scene.Weather + "\t" + manual + "\t" + Farm.On + "\t" + Scene.SeasonSetting + "\t" + Farm.Style + "\t" + Updater.Repo };
             lines[0] += "\t" + string.Join("\t", BarButtons.Side, BarButtons.Dice, dropMinutes, dropIn.ToString("0", ci), breedMax, Cryo.Auto, Cryo.Start, Cryo.Manual, Cryo.SkipUntil.Ticks, dropLoad, string.Join(",", BombDef.Picked), warMode, warMinutes, warIn.ToString("0", ci), gangAuto, roam, roamIn.ToString("0", ci), grow, growIn.ToString("0", ci));
             // letzte Spalte: Nummer des Abenteuers, -1 = zu Hause
             lines.AddRange(Everyone.Select(p => { int trip = advs.FindIndex(a => a.Party.Contains(p)); return string.Join("\t", p.Kind.Id, p.Name.Replace('\t', ' '), p.Food.ToString("0.00", ci), p.Joy.ToString("0.00", ci), p.Starve.ToString("0", ci), p.Dead.Replace('\t', ' '), p.X.ToString("0", ci),
-                p.Age.ToString("0", ci), p.Main.ToArgb(), p.Pattern.ToArgb(), p.Parents.Replace('\t', ' '), p.Level, p.Xp.ToString("0.0", ci), trip >= 0, p.Hp.ToString("0.0", ci), p.GearKey, p.Home, trip, p.Defuse, p.Gang, p.Life.ToString("0", ci), p.Back.ToString("0", ci)); }));
+                p.Age.ToString("0", ci), p.Main.ToArgb(), p.Pattern.ToArgb(), p.Parents.Replace('\t', ' '), p.Level, p.Xp.ToString("0.0", ci), trip >= 0, p.Hp.ToString("0.0", ci), p.GearKey, p.Home, trip, p.Defuse, p.Gang, p.Life.ToString("0", ci), p.Back.ToString("0", ci), p.Id); }));
+            foreach (var k in kin.Values) lines.Add(string.Join("\t", "!kin", k.Id, k.Name.Replace('\t', ' '), k.Kind, k.Main.ToArgb(), k.Pattern.ToArgb(), k.Ma, k.Pa, k.Born.Ticks, k.Gone.Replace('\t', ' ')));
+            foreach (var x in flirts) lines.Add(string.Join("\t", "!pair", (int)(x.Key >> 32), (int)x.Key, x.Value));
             foreach (var g in gangs) lines.Add(string.Join("\t", "!gang", g.Id, g.Name.Replace('\t', ' '), g.Color));
             foreach (var q in plants) lines.Add(string.Join("\t", "!plant", q.Food.Id, q.X.ToString("0", ci), q.Age.ToString("0", ci)));
             foreach (var x in Bag.Bombs) lines.Add("!bomb\t" + x.Key + "\t" + x.Value);
@@ -840,6 +846,12 @@ partial class App : ApplicationContext
                 else if (c[0] == "!gear" && GearDef.Find(c[1]) != null) Bag.Gear[c[1]] = int.Parse(c[2]);
                 else if (c[0] == "!bomb" && BombDef.Find(c[1]) != null) Bag.Bombs[c[1]] = int.Parse(c[2]);
                 else if (c[0] == "!gang") { if (gangs.Count < MaxGangs) gangs.Add(new Gang { Id = int.Parse(c[1]), Name = c[2], Color = BandColors.Contains(c[3]) ? c[3][0] : 'r' }); }
+                else if (c[0] == "!kin")
+                {
+                    int m = int.Parse(c[4]), n = int.Parse(c[5]);
+                    kin[int.Parse(c[1])] = new Kin { Id = int.Parse(c[1]), Name = c[2], Kind = c[3], Main = m == 0 ? Color.Empty : Color.FromArgb(m), Pattern = n == 0 ? Color.Empty : Color.FromArgb(n), Ma = int.Parse(c[6]), Pa = int.Parse(c[7]), Born = new DateTime(long.Parse(c[8])), Gone = c[9] };
+                }
+                else if (c[0] == "!pair") flirts[Pair(int.Parse(c[1]), int.Parse(c[2]))] = int.Parse(c[3]);
                 else if (c[0] == "!plant") { var f = FoodDef.All.Find(x => x.Id == c[1]); if (f != null && plants.Count < MaxPlants) Seed(f, double.Parse(c[2], ci), double.Parse(c[3], ci)); }
                 else if (c[0] == "!log") Adventure.Log.Add(c[1]);
                 else if (c[0] == "!adv")
@@ -867,6 +879,7 @@ partial class App : ApplicationContext
                     p.Defuse = Math.Max(0, Math.Min(Adventure.MaxDefuse, int.Parse(c[18]))); p.Gang = int.Parse(c[19]); p.Life = Math.Max(1, Math.Min(100, double.Parse(c[20], ci)));
                     p.Back = double.Parse(c[21], ci); if (p.Back > 0) p.Back = Math.Max(.1, p.Back - hours * 3600);
                 }
+                if (c.Length > 22) p.Id = int.Parse(c[22]);
                 // Abwesenheit zaehlt nur halb und faellt nie unter 15
                 p.Food = Math.Max(Math.Min(15, food), food - hours * 10);
                 p.Joy = Math.Max(Math.Min(15, joy), joy - hours * 7);
@@ -875,6 +888,7 @@ partial class App : ApplicationContext
         catch (Exception) { /* beschaedigte Datei: mit dem weitermachen, was lesbar war */ }
         foreach (var t in travellers) if (advs.Count > 0) SendAway(t.Key, advs[Math.Max(0, Math.Min(advs.Count - 1, t.Value))]);
         advs.RemoveAll(a => a.Party.Count == 0);
+        AdoptOldFamilies();
         foreach (var p in Everyone) { var g = GangOf(p); p.Gang = g == null ? 0 : g.Id; p.Band = g == null ? ' ' : g.Color; }
         frozen = Cryo.On = Cryo.Active(DateTime.Now);
     }

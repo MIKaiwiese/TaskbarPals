@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 static class AdvForms
 {
-    static Form Window(string title, int w, int h)
+    public static Form Window(string title, int w, int h)
     {
         var f = new Form { Text = title, StartPosition = FormStartPosition.CenterScreen, TopMost = true, Font = SystemFonts.MessageBoxFont, MinimizeBox = false, MaximizeBox = false, FormBorderStyle = FormBorderStyle.FixedDialog, ShowIcon = false };
         f.AutoScaleDimensions = new SizeF(96, 96); f.AutoScaleMode = AutoScaleMode.Dpi; f.ClientSize = new Size(w, h);
@@ -14,13 +14,13 @@ static class AdvForms
         return f;
     }
 
-    static ListView List(params object[] columns)      // Titel, Breite, Titel, Breite ...
+    public static ListView List(params object[] columns)      // Titel, Breite, Titel, Breite ...
     {
         var l = new ListView { View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, SmallImageList = new ImageList { ImageSize = new Size(26, 26), ColorDepth = ColorDepth.Depth32Bit } };
         for (int i = 0; i < columns.Length; i += 2) l.Columns.Add((string)columns[i], (int)columns[i + 1]);
         return l;
     }
-    static ListViewItem Row(ListView l, Image img, params string[] cells)
+    public static ListViewItem Row(ListView l, Image img, params string[] cells)
     {
         var r = new ListViewItem(cells);
         if (img != null) { l.SmallImageList.Images.Add(img); r.ImageIndex = l.SmallImageList.Images.Count - 1; }
@@ -88,7 +88,7 @@ static class AdvForms
         var food = List("Essen", 170, "Vorrat", 60, "Fundort", 120, "Wirkung zu Hause", 220);
         foreach (var d in FoodDef.All)
         {
-            bool known = Bag.Foods.ContainsKey(d.Id); string place = d.Biome < 0 ? "überall, sehr selten" : Adventure.BiomeNames[d.Biome];
+            bool known = Bag.Foods.ContainsKey(d.Id); string place = d.Biome < 0 ? d.Rare < 2 ? "überall" : "überall, sehr selten" : Adventure.BiomeNames[d.Biome];
             var r = Row(food, known ? AdvView.Icon(d.Art, 0) : null, known ? d.Title : "???", known ? Bag.Count(Bag.Foods, d.Id).ToString() : "–", place, known ? "Satt +" + d.Fill + ", Freude +" + d.Joy + ", EP +" + d.Xp : "noch nicht entdeckt");
             if (!known) r.ForeColor = Color.Gray;
         }

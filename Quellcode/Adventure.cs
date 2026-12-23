@@ -13,6 +13,8 @@ class FoodDef
         return new FoodDef { Id = id, Title = title, Biome = biome, Rare = rare, Art = art.Split('/'),
             Heal = 35 + rare * 30, Fill = 35 + rare * 25, Joy = 8 + rare * 16, Xp = rare == 0 ? 5 : rare == 1 ? 40 : 250 };
     }
+    // Den gibt es auch einfach so, deshalb kaum Erfahrung. Muss vor All stehen
+    public static readonly FoodDef Doner = new FoodDef { Id = "doner", Title = "Döner", Biome = -1, Rare = 1, Heal = 65, Fill = 75, Joy = 20, Xp = 5, Art = ".g.r./rngnr/yyyyy/wyyyw/.www.".Split('/') };
     public static readonly List<FoodDef> All = new List<FoodDef>
     {
         F("carrot",  "Karotte",           0, 0, "..g.g/...g./..oo./.oo../oo..."),
@@ -33,6 +35,7 @@ class FoodDef
         F("moon",    "Mondkuchen",        7, 1, ".yyy./yywww/yww../yywww/.yyy."),
         F("cookie",  "Keks",              8, 0, ".ooo./okooo/oooko/ookoo/.ooo."),
         F("cake",    "Torte",             8, 1, "..r../.www./ppppp/wwwww/ppppp"),
+        Doner,
         F("gold",    "Goldener Apfel",   -1, 2, "..gg./.ygy./yywyy/yyyyy/.yyy."),
         F("rainbow", "Regenbogenbonbon", -1, 2, "r...b/.rob./.oyg./.ygb./v...r"),
     };
@@ -279,11 +282,11 @@ class Adventure
         return e;
     }
 
-    FoodDef RandomFood(double x)
+    public FoodDef RandomFood(double x)
     {
         double luck = 1 + Luck / 100, r = rnd.NextDouble(); int b = BiomeAt(Seed, x, Quest.Lands);
         int rare = r < .008 * luck ? 2 : r < .16 * luck ? 1 : 0;
-        var list = FoodDef.All.Where(f => f.Rare == rare && (rare == 2 || f.Biome == b)).ToList();
+        var list = FoodDef.All.Where(f => f.Rare == rare && (f.Biome < 0 || f.Biome == b)).ToList();
         return list[rnd.Next(list.Count)];
     }
 

@@ -86,12 +86,14 @@ partial class App
         var add = Sub("Tier hinzufügen", "plus", AddItems); add.Enabled = room; c.Add(add);
         var roll = Mi("Zufälliges Tier", "dice5", () => AddRandom(1)); roll.Enabled = room; c.Add(roll);
         var feed = Mi("Alle füttern", "bowl", () => Living.ToList().ForEach(Feed)); feed.Enabled = !Cryo.On && Living.Any(); c.Add(feed);
+        var doner = Mi("Döner für alle", AdvView.Icon(FoodDef.Doner.Art, 0), () => Living.ToList().ForEach(q => Feed(q, FoodDef.Doner, true))); doner.Enabled = feed.Enabled; c.Add(doner);
         var ball = Sub("Spielzeug werfen", "ball", ToyItems); ball.Enabled = !Cryo.On && Living.Any(q => q.Home == 0); c.Add(ball);
         c.Add(Line());
 
         if (viewAdv) c.Add(Mi("Nach Hause wechseln", "house", () => Switch(null)));
         c.Add(Sub("Abenteuer" + (advs.Count > 0 ? "  (" + advs.Count + " unterwegs)" : ""), "sword", QuestItems));
         c.Add(Mi("Abenteuerbuch …", "book", () => AdvForms.Book(pets, advs, q => { var g = GangOf(q); return g == null ? "–" : g.Name; })));
+        c.Add(Mi("Stammbaum …", "egg", () => ShowFamily()));
         c.Add(Sub("Gangs und Gefechte" + (war != null ? "  (läuft gerade)" : ""), "skull", WarItems));
         c.Add(Line());
 
@@ -185,6 +187,7 @@ partial class App
         bool awake = !Cryo.On;
         var pat = Mi("Streicheln", "heart", () => Stroke(p)); pat.Enabled = awake; c.Add(pat);
         var feed = Mi("Füttern", "bowl", () => Feed(p)); feed.Enabled = awake; c.Add(feed);
+        var doner = Mi("Döner spendieren", AdvView.Icon(FoodDef.Doner.Art, 0), () => Feed(p, FoodDef.Doner, true)); doner.Enabled = awake; c.Add(doner);
         var treats = Sub("Leckerbissen", "candy", x =>
         {
             foreach (var d in FoodDef.All.Where(f => Bag.Count(Bag.Foods, f.Id) > 0)) { var dd = d; x.Add(Mi(d.Title + "  (" + Bag.Count(Bag.Foods, d.Id) + ")", AdvView.Icon(d.Art, 0), () => Feed(p, dd))); }
@@ -210,6 +213,7 @@ partial class App
                 var make = Mi("Neue Gang gründen …", "plus", () => { string n = Ask("", "Name der Gang"); if (n == null) return; Join(p, null); var g = Found(n); if (g != null) { Join2(p, g); Save(); } }); make.Enabled = gangs.Count < MaxGangs; x.Add(make);
             }));
         }
+        c.Add(Mi("Familie ansehen …", "egg", () => ShowFamily(p)));
         c.Add(Sub("Attacken", "bolt", x => MoveItems(x, p)));
         c.Add(Sub("Aussehen", "brush", x =>
         {
@@ -640,6 +644,7 @@ partial class App
         while (app.Living.Count(p => !p.Baby) < 8) app.AddRandom(1);
         double mid = (Taskbar.Walk.Left + Taskbar.Walk.Right) / 2.0; Action rest = () => { foreach (var p in app.Living) { p.Food = p.Joy = 90; p.Life = 100; p.Ice = p.Air = p.VX = p.VY = 0; p.Home = p.GoingHome = 0; p.Prey = null; p.Do(Act.Idle, 1); } };
 
+        if (Part == 4) { TestFamily(app, s, dir, tick, rest); return; }
         // Entschaerfen: Quote je Stufe, ohne Faehigkeit nie
         if (Part == 1) foreach (int skill in new[] { 0, 1, 3, 5 })
         {
@@ -767,12 +772,47 @@ partial class App
         clear(); rest(); Bag.Bombs.Clear();
     }
 
+    static void TestFamily(App app, int s, string dir, Action tick, Action rest)
+    {
+        // Doener
+        var h = app.Living.First(); rest(); h.Food = 10; h.X = (Taskbar.Walk.Left + Taskbar.Walk.Right) / 2; int stock = Bag.Count(Bag.Foods, "doner"); app.Feed(h, FoodDef.Doner, true); for (int k = 0; k < 400 && h.Food < 50; k++) { foreach (var i in app.items.ToList()) { app.StepItem(i, .03, s); if (app.items.Contains(i)) app.DrawItem(i, s); } tick(); }
+        Check("Döner: satt " + (int)h.Food + ", Vorrat unverändert", h.Food > 80 && Bag.Count(Bag.Foods, "doner") == stock);
+        { int n = 0; var a = new Adventure { Quest = QuestDef.All[0], Seed = 1 }; for (int i = 0; i < 400; i++) { if (a.RandomFood(i * 300) == FoodDef.Doner) n++; } Check("Döner liegt auch auf Abenteuern: " + n + " von 400", n > 5 && n < 80); }
+        // Familie ueber mehrere Generationen, wie im Spiel
+        while (app.Living.Count(p => !p.Baby) < 6) app.AddRandom(1); app.breed = true; app.breedMax = 20; Func<Pet, Pet, Pet> birth = (a, b) => { foreach (var q in new[] { a, b }) { q.Age = 99999; q.BreedCool = 0; q.Food = q.Joy = 90; } app.birthIn = 0; var was = app.pets.ToList(); return app.TryBirth(a, b) ? app.pets.Except(was).Single() : null; };
+        var o = app.Living.Take(6).ToList(); var k1 = birth(o[0], o[1]); var k2 = birth(o[0], o[1]); var k3 = birth(o[2], o[3]); var e1 = birth(k1, k3); var e2 = birth(k1, k3); var u = birth(e1, o[4]); var half = birth(o[0], o[4]);
+        Check("Geschwister heißen verschieden: " + e1.Name + ", " + e2.Name, e1.Name != e2.Name && k1.Name != k2.Name);
+        var me = app.kin[e1.Id]; Check("Enkel kennt Eltern und Großeltern", me.Ma == k1.Id && me.Pa == k3.Id && app.kin[k1.Id].Ma == o[0].Id && app.kin[k3.Id].Pa == o[3].Id && app.Descends(u.Id, o[0].Id) && !app.Descends(o[0].Id, u.Id));
+        Check("Nahe Verwandte erkannt, Fremde nicht", app.CloseKin(app.kin[k1.Id], app.kin[k2.Id]) && app.CloseKin(app.kin[o[0].Id], app.kin[k1.Id]) && !app.CloseKin(app.kin[o[0].Id], app.kin[o[5].Id]));
+        int before = app.flirts.Count; o[5].Age = 0; app.Flirt(o[5], o[2]); Check("Babys flirten nicht", app.flirts.Count == before); o[5].Age = 99999; app.Flirt(o[5], o[2]); app.Flirt(o[2], o[5]); Check("Flirts zählen je Paar", app.flirts[Pair(o[2].Id, o[5].Id)] == 2);
+        // Echte Treffen auf der Leiste
+        app.breed = false; int sum = app.flirts.Values.Sum(); for (int i = 0; i < 40; i++) { rest(); foreach (var p in app.Living) { p.Cool = 99; p.X = Taskbar.Walk.Right; } o[3].Cool = o[5].Cool = 0; o[3].X = 3000; o[5].X = 3000 + 18 * s; foreach (var it in app.items.ToList()) app.Drop(it); app.Meet(s); }
+        Check("Treffen: es funkt in " + (app.flirts.Values.Sum() - sum) + " von 40", app.flirts.Values.Sum() - sum > 3 && app.flirts.Values.Sum() - sum < 28);
+        // Umbenannt, gestorben, entfernt: der Stammbaum bleibt
+        k1.Name = "Umbenannt"; app.Die(o[1], "verhungert"); app.Remove(o[0]); app.Save(); var b2 = new App(); b2.timer.Stop(); Func<App, string> sig = z => string.Join(";", z.kin.Values.OrderBy(k => k.Id).Select(k => k.Id + k.Name + k.Kind + k.Ma + "," + k.Pa + k.Gone + k.Main.ToArgb())) + string.Join(";", z.flirts.OrderBy(f => f.Key).Select(f => f.Key + "=" + f.Value));
+        Check("Speichern und Laden: Familienbuch gleich, " + b2.kin.Count + " Einträge", sig(app) == sig(b2) && b2.kin[k1.Id].Name == "Umbenannt" && b2.kin[o[0].Id].Gone.StartsWith("ausgezogen") && b2.kin[o[1].Id].Gone.StartsWith("verhungert") && b2.Everyone.All(p => p.Id > 0) && b2.Everyone.Select(p => p.Id).Distinct().Count() == b2.Everyone.Count());
+        b2.tray.Dispose(); foreach (var p in b2.pets) p.Win.Dispose();
+        // Fenster
+        Action<Form, string> snap = (f, n) => { Application.DoEvents(); using (var b = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height)); b.Save(Path.Combine(dir, n)); } };
+        var form = FamilyForm.Open(app.kin, app.flirts, 0); snap(form, "family.png"); var tabs = form.Controls.OfType<TabControl>().First(); var view = tabs.TabPages[0].Controls.OfType<FamilyView>().First();
+        Check("Ahnentafel: " + view.Nodes.Count + " Karten, keine überlappt, Kinder unter den Eltern", view.Nodes.Count == 12 && view.Nodes.Values.All(a => view.Nodes.Values.All(b => a == b || !a.Box.IntersectsWith(b.Box))) && view.Nodes.Values.All(n => n.K.Ma == 0 || n.Gen > view.Nodes[n.K.Ma].Gen && n.Gen > view.Nodes[n.K.Pa].Gen));
+        view.Pick(e1.Id); snap(form, "family-pick.png"); tabs.SelectedIndex = 1; snap(form, "family-pairs.png"); form.Close(); app.ShowFamily(o[5]); Check("Tier ohne Familie öffnet ohne Fehler", Application.OpenForms.Cast<Form>().Any(f => f.Text == "Stammbaum")); Application.OpenForms.Cast<Form>().First(f => f.Text == "Stammbaum").Close();
+        // Volles Buch: 400 Eintraege, schnell genug, alte ohne Nachkommen fallen weg
+        for (int i = 0; i < 600; i++) { int id = app.NextKin; app.kin[id] = new Kin { Id = id, Name = "Ahne " + i, Kind = "cat", Gone = "weg", Ma = i > 20 && i % 2 == 0 ? id - 7 : 0, Pa = i > 20 && i % 2 == 0 ? id - 8 : 0 }; }
+        app.PruneKin(); var clock = System.Diagnostics.Stopwatch.StartNew(); form = FamilyForm.Open(app.kin, app.flirts, 0); Application.DoEvents(); Check("Volles Familienbuch: " + app.kin.Count + " Einträge, Fenster nach " + clock.ElapsedMilliseconds + " ms", app.kin.Count == MaxKin && clock.ElapsedMilliseconds < 3000 && app.kin.ContainsKey(o[0].Id)); form.Close();
+        // Spielstand von frueher: nur der Text
+        app.kin.Clear(); app.flirts.Clear(); foreach (var p in app.Everyone) { p.Id = 0; p.Parents = ""; } k3.Parents = o[2].Name + " und Verschollen"; e1.Parents = e1.Name + " und " + k3.Name; app.AdoptOldFamilies(); var g = app.kin[k3.Id];
+        Check("Alter Spielstand: bekannte Eltern verknüpft, fehlende ergänzt, niemand ist sein eigenes Kind", g.Ma == o[2].Id && app.kin[g.Pa].Name == "Verschollen" && app.kin[g.Pa].Look == null && app.kin[e1.Id].Ma != e1.Id && app.kin[e1.Id].Pa == k3.Id);
+        form = FamilyForm.Open(app.kin, app.flirts, 0); Application.DoEvents(); form.Close(); app.kin.Clear(); foreach (var p in app.Everyone) p.Id = 0; form = FamilyForm.Open(app.kin, app.flirts, 0); snap(form, "family-empty.png"); form.Close(); Check("Leeres Familienbuch öffnet", true);
+    }
+
     // Alter Spielstand (Version 1.2) liegt schon in dir/save-old: laden, laufen lassen, freie Flaeche der Leiste abbilden
     public static void TestOld(string dir)
     {
         Dir = Path.Combine(dir, "save-old"); int want = File.ReadAllLines(SaveFile).Skip(1).Count(l => !l.StartsWith("!"));
         var app = new App(); app.timer.Stop(); Sounds.Mode = 0;
         Check("Alter Spielstand: alle " + want + " Tiere da", app.Everyone.Count() == want); Check("Vorgaben: Airdrop 30, Nachwuchs 20, Kryo am Wochenende", app.dropMinutes == 30 && app.breedMax == 20 && Cryo.Auto);
+        app.kin.Values.Where(k => k.Ma != 0).ToList().ForEach(k => report.Add("        " + k.Name + ": Kind von " + app.kin[k.Ma].Name + " und " + app.kin[k.Pa].Name)); app.ShowFamily(); { var f = Application.OpenForms.Cast<Form>().First(z => z.Text == "Stammbaum"); Application.DoEvents(); using (var b = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height)); b.Save(Path.Combine(dir, "family-old.png")); } f.Close(); }
         app.Run(4); Action<string> snap = n => { var r = Taskbar.Gap; if (r.IsEmpty) return; using (var b = new Bitmap(Math.Min(r.Width, 1000), r.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(r.Location, Point.Empty, b.Size); b.Save(Path.Combine(dir, n)); } };
         snap("bar.png"); foreach (var p in app.pets) app.Leave(p); Cryo.Manual = true; app.Run(1.5); snap("bar-ice.png"); Cryo.Manual = false; app.tray.Dispose();
         File.WriteAllLines(Path.Combine(dir, "old.txt"), report);
