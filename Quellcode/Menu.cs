@@ -86,7 +86,7 @@ partial class App
         var add = Sub("Tier hinzufügen", "plus", AddItems); add.Enabled = room; c.Add(add);
         var roll = Mi("Zufälliges Tier", "dice5", () => AddRandom(1)); roll.Enabled = room; c.Add(roll);
         var feed = Mi("Alle füttern", "bowl", () => Living.ToList().ForEach(Feed)); feed.Enabled = !Cryo.On && Living.Any(); c.Add(feed);
-        var ball = Mi("Ball werfen", "ball", Throw); ball.Enabled = !Cryo.On && Living.Any(q => q.Home == 0); c.Add(ball);
+        var ball = Sub("Spielzeug werfen", "ball", ToyItems); ball.Enabled = !Cryo.On && Living.Any(q => q.Home == 0); c.Add(ball);
         c.Add(Line());
 
         if (viewAdv) c.Add(Mi("Nach Hause wechseln", "house", () => Switch(null)));
@@ -102,6 +102,16 @@ partial class App
         c.Add(Line());
         c.Add(Mi(hidden ? "Tiere wieder zeigen" : "Tiere verstecken", "eye", () => hidden = !hidden));
         c.Add(Mi("Beenden", "exit", Quit));
+    }
+
+    void ToyItems(ToolStripItemCollection c)
+    {
+        c.Add(Mi("Zufällig", "dice5", () => Throw()));
+        foreach (var g in ToyDef.All.GroupBy(t => t.Group))
+        {
+            c.Add(Line()); c.Add(Info(g.Key));
+            foreach (var t in g) { var toy = t; c.Add(Mi(t.Title, AdvView.Icon(t.Art, 0), () => Throw(toy))); }
+        }
     }
 
     void AnimalItems(ToolStripItemCollection c)
@@ -557,7 +567,7 @@ partial class App
         app.Run(.1); foreach (var c in app.crates) c.Age = 99; app.Run(.1); Check("Kisten räumen sich weg", app.crates.Count == 0 && app.notes.Count == 0);
         // Bomben: Flucht, Knall, Entschaerfen
         {
-            int s = app.Scale(); Farm.On = false; foreach (var p in app.pets) app.Leave(p); app.visible = true; Bag.Foods.Clear();
+            int s = app.Scale(); Farm.On = false; foreach (var p in app.pets) app.Leave(p); app.visible = true; Bag.Foods.Clear(); foreach (var i in app.items.ToList()) app.Drop(i);      // der Ball aus der Spielzeugkiste wuerde ablenken
             var brave = app.Living.First(); brave.X = (Taskbar.Walk.Left + Taskbar.Walk.Right) / 2 + 5; brave.Joy = 80; brave.Do(Act.Sleep, 60);
             var c = new Crate { Kind = '!', X = brave.X - 5, H = 5 }; app.crates.Add(c); int all0 = app.Population; double x0 = brave.X;
             for (int i = 0; i < 400 && app.crates.Contains(c); i++) { app.visible = true; app.StepAirdrop(.03, s, true); app.StepPet(brave, .03, s); }
@@ -643,6 +653,16 @@ partial class App
             int want = BombDef.All[1].Chance(skill); Check("Entschärfen Stufe " + skill + " bei Dynamit: " + tries + " Versuche, " + ok + " von " + n + " geschafft (soll " + want + " %)", skill == 0 ? ok == 0 && tries == 0 : tries == n && Math.Abs(ok * 100.0 / n - want) < 13);
         }
         foreach (var p in app.pets) p.Defuse = 0;
+        if (Part == 1)          // Flucht: Tiere direkt neben der Bombe, eines davon gerade auf dem Heimweg
+        {
+            int hit = 0, homeward = 0; Farm.Box = new Rectangle(Taskbar.Walk.Left, Taskbar.Walk.Top, 60, 40);
+            for (int i = 0; i < 40; i++)
+            {
+                clear(); rest(); var v = app.Living.First(p => !p.Baby); foreach (var p in app.pets) if (p != v) p.X = Taskbar.Walk.Right; v.X = mid + 5 * s; v.Do(Act.Idle, 1); if (i % 2 == 0) { v.GoingHome = 1; homeward++; }
+                var c = new Crate { Kind = '!', X = mid, Landed = .01 }; app.crates.Add(c); for (int k = 0; k < 400 && app.crates.Contains(c); k++) { app.StepAirdrop(.03, s, true); app.StepPet(v, .03, s); } if (v.Life < 100) hit++;
+            }
+            Farm.Box = Rectangle.Empty; Check("Flucht vor 40 Bomben (" + homeward + " mal auf dem Heimweg): " + hit + " getroffen", hit == 0);
+        }
         // Jede Bombenart: Wirkung auf ein Tier direkt daneben
         if (Part == 1) foreach (var d in BombDef.All)
         {
@@ -710,6 +730,32 @@ partial class App
         veg = app.Sprout(s, "berry"); veg.Age = 95; int had = Bag.Count(Bag.Foods, "berry"); app.Harvest(veg); Check("Klick erntet", Bag.Count(Bag.Foods, "berry") == had + 1 && app.plants.Count == 0);
         for (int i = 0; i < 20; i++) app.Sprout(s); Check("Höchstens " + MaxPlants + " Pflanzen: " + app.plants.Count, app.plants.Count >= 3 && app.plants.Count <= MaxPlants); foreach (var q in app.plants.ToList()) app.Uproot(q);
 
+        // Spielzeug: jedes wird gejagt und verschwindet, Fans freuen sich mehr, Wurst macht satt
+        foreach (var toy in ToyDef.All)
+        {
+            clear(); rest(); foreach (var i in app.items.ToList()) app.Drop(i); foreach (var p in app.Living) { p.Food = 50; p.Joy = 20; }
+            app.Throw(toy); int k = 0; var it = app.items[0]; for (; k < 1200 && app.items.Count > 0; k++) { foreach (var i in app.items.ToList()) { app.StepItem(i, .03, s); if (app.items.Contains(i)) app.DrawItem(i, s); } tick(); }
+            int kicks = it.Kicks; Check(toy.Title + ": " + kicks + " Stöße, weg nach " + (k * .03).ToString("0") + " s, sattestes Tier " + (int)app.Living.Max(p => p.Food), app.items.Count == 0 && kicks >= 3 && (toy.Snack == 0 ? app.Living.Max(p => p.Food) <= 50 : kicks < 6 || app.Living.Max(p => p.Food) > 60));
+        }
+        { var it = new Item { Ball = true, Toy = ToyDef.All.Find(t => t.Id == "bone") }; app.items.Add(it); var dog = new Pet { Kind = Species.Find("dog"), Name = "D", Joy = 10 }; var cat = new Pet { Kind = Species.Find("cat"), Name = "K", Joy = 10 }; app.Kick(dog, it, s); app.Kick(cat, it, s); app.Drop(it); Check("Knochen: Hund +" + (dog.Joy - 10) + ", Katze +" + (cat.Joy - 10), dog.Joy == 22 && cat.Joy == 16); }
+        using (var b = new Bitmap(ToyDef.All.Count * 60, 60)) using (var g = Graphics.FromImage(b)) { g.Clear(Color.FromArgb(34, 28, 44)); int x = 5; foreach (var t in ToyDef.All) { using (var n = Art.ToBitmap(Art.Item(t.Art, 0), 7, 0)) g.DrawImageUnscaled(n, x, 5); x += 60; } b.Save(Path.Combine(dir, "toys.png")); }
+        app.Build(null); app.menu.Show(300, 60); { var m = app.menu.Items.OfType<ToolStripMenuItem>().First(z => z.Text == "Spielzeug werfen"); m.ShowDropDown(); app.Shot(m.DropDown, Path.Combine(dir, "toymenu.png")); } app.menu.Close();
+
+        int bare = 0; var seen = new HashSet<string>(); for (int i = 0; i < 400; i++) { var q = app.Sprout(s); if (q.Food == null) bare++; else seen.Add(q.Food.Id); app.Uproot(q); }
+        Check("400 zufällige Pflanzen: " + bare + " ohne Sorte, " + seen.Count + " Sorten", bare == 0 && seen.Count >= Garden.Length);
+        bool saved = true; for (int i = 0; i < 40 && saved; i++) { var q = app.Sprout(s); try { app.Save(); } catch (Exception e) { saved = false; report.Add("        " + e.Message + e.StackTrace.Split('\n')[0]); } app.Uproot(q); }
+        Check("Speichern mit neuer Pflanze", saved);
+        // Das echte Abenteuer-Fenster: Tier ankreuzen, Abenteuer waehlen, OK druecken
+        {
+            List<Pet> t; QuestDef q; bool m = false; var press = new System.Windows.Forms.Timer { Interval = 600 };
+            press.Tick += (o, e) =>
+            {
+                var f = Application.OpenForms.Cast<Form>().FirstOrDefault(z => z.Text == "Auf ins Abenteuer"); if (f == null) return; press.Stop();
+                var l = f.Controls.OfType<ListView>().ToList(); l[0].Items[1].Checked = true; l[1].SelectedItems.Clear(); l[1].Items[1].Selected = true; Application.DoEvents(); ((Button)f.AcceptButton).PerformClick();
+            };
+            press.Start(); bool ok = AdvForms.Choose(app.Living.Where(p => !p.Baby).ToList(), ref m, out t, out q); press.Dispose();
+            Check("Abenteuer-Fenster: " + (q == null ? "nichts" : q.Title) + " mit " + (t == null ? 0 : t.Count), ok && q.Id == "bombs" && t.Count == 1);
+        }
         // Echtes Bild von einem Gefecht
         rest(); clear(); if (app.bar)
         {
@@ -781,7 +827,53 @@ partial class App
         foreach (var p in app.pets) app.Enter(p, true);          // niemand soll die Kiste vorher holen
         var c = new Crate { Kind = 'f', X = Taskbar.Free.Right - 200, Landed = .01 }; c.Win.MouseUp += (o, e) => app.Open(c, null); app.crates.Add(c); app.Run(.3);
         Check("Klick auf die Kiste packt sie aus", app.Click(() => c.Win.Bounds) && c.Opened);
+        app.grow = false; var veg = app.Seed(FoodDef.All[0], Taskbar.Free.Right - 300, 95); int had = Bag.Count(Bag.Foods, "carrot"); app.Run(.3);
+        Check("Klick auf die Pflanze erntet sie", app.Click(() => veg.Win.IsDisposed ? Rectangle.Empty : veg.Win.Bounds) && !app.plants.Contains(veg) && Bag.Count(Bag.Foods, "carrot") == had + 1);
         app.tray.Dispose(); File.WriteAllLines(Path.Combine(dir, "click.txt"), report);
+    }
+
+    // Dauerlauf im Zeitraffer mit dem Spielstand in dir/save-soak: alles Automatische an, viel haeufiger als sonst, laufend speichern
+    public static void TestSoak(string dir)
+    {
+        Dir = Path.Combine(dir, "save-soak"); Sounds.Mode = 0; var app = new App(); app.timer.Stop(); Sounds.Mode = 0; Cryo.Auto = Cryo.Manual = false; app.Run(3);
+        app.dropMinutes = 1; app.dropLoad = 2; app.warMode = 1; app.warMinutes = 5; app.gangAuto = app.roam = app.grow = true; app.breed = true; app.cannibal = true; int errors = 0, ticks = 0, wars = 0, trips = 0, veg = 0; War was = null; double sim = 0;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed.TotalSeconds < 50)
+        {
+            try
+            {
+                app.last = app.watch.Elapsed.TotalSeconds - .1; app.Step(); ticks++; sim += .1; Application.DoEvents();
+                app.growIn = Math.Min(app.growIn, 6); app.warIn = Math.Min(app.warIn, 8); app.dropIn = Math.Min(app.dropIn, 10); if (app.advs.Count(a => a.Own) == 0) app.roamIn = Math.Min(app.roamIn, 15);
+                if (app.war != null && app.war != was) wars++; was = app.war; veg = Math.Max(veg, app.plants.Count); trips = Math.Max(trips, app.advs.Count);
+                if (ticks % 30 == 0) app.Save(); if (ticks % 500 == 0) app.SwitchNext(); if (ticks % 700 == 0) { foreach (var p in app.pets.ToList()) { if (p.Back > 0) app.Revive(p); p.Food = app.rnd.Next(20, 100); } }
+                if (ticks % 900 == 0) foreach (var a in app.advs.Where(a => a.Own).ToList()) app.EndAdventure(a, false);
+            }
+            catch (Exception e) { if (errors++ < 5) report.Add("        " + e.Message + e.StackTrace); }
+        }
+        Check("Dauerlauf: " + ticks + " Takte = " + (int)(sim / 60) + " Minuten, " + wars + " Gefechte, bis zu " + trips + " Abenteuer und " + veg + " Pflanzen, " + app.Population + " Tiere, " + errors + " Fehler", errors == 0 && wars > 3 && veg > 1);
+        app.tray.Dispose(); File.WriteAllLines(Path.Combine(dir, "soak.txt"), report);
+    }
+
+    // Laeuft als Kopie namens TaskbarPals.exe: echte Abfrage bei GitHub, dann Klick auf den Knopf und Austausch gegen fresh
+    public static void TestUpdate(string dir, string fresh)
+    {
+        Dir = Path.Combine(dir, "save-update"); if (Directory.Exists(Dir)) Directory.Delete(Dir, true);
+        Cryo.Auto = false; Sounds.Mode = 0; var app = new App(); app.timer.Stop(); app.roam = false; app.warMinutes = app.dropMinutes = 0; app.Run(4); Action done = () => File.WriteAllLines(Path.Combine(dir, "update.txt"), report);
+        Check("Prüfung alle 15 Minuten eingeschaltet", app.updateTimer.Enabled && app.updateTimer.Interval == 900000);
+        Action wait = () => { app.Run(.2); for (int i = 0; i < 100 && Updater.Busy; i++) app.Run(.1); app.Run(.3); };
+        app.updateTimer.Interval = 300; for (int i = 0; i < 30 && Updater.Latest == null; i++) app.Run(.3); app.updateTimer.Stop(); wait(); app.updateTimer.Interval = 900000;
+        Check("Der Zeitgeber fragt GitHub: dort ist " + Updater.Latest + " (" + (Updater.Problem ?? "ohne Fehler") + "), kein Knopf ohne neuere Version", Updater.Latest != null && !Updater.Ready && !BarButtons.UpdateShown);
+        int before = BarButtons.Reserve; Updater.Pretend = new Version(1, 0, 0, 0); app.CheckUpdate(false); wait(); app.tick = 0; app.Run(.5);
+        Check("Neuere Version da: Knopf erscheint neben dem Würfel " + BarButtons.BoxOf(2), Updater.Ready && BarButtons.UpdateShown && BarButtons.BoxOf(2).Left > BarButtons.BoxOf(1).Right && BarButtons.BoxOf(2).Left - BarButtons.BoxOf(1).Right < 10 && Taskbar.Free.Left >= BarButtons.BoxOf(2).Right && BarButtons.Reserve > before);
+        var r = Taskbar.Gap; using (var b = new Bitmap(500, r.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(r.Location, Point.Empty, b.Size); b.Save(Path.Combine(dir, "update.png")); }
+        BarButtons.Side = 1; app.tick = 0; app.Run(.3); Check("Rechts: Knopf links neben dem Würfel", BarButtons.UpdateShown && BarButtons.BoxOf(2).Right < BarButtons.BoxOf(1).Left && Taskbar.Free.Right <= BarButtons.BoxOf(2).Left); BarButtons.Side = 0;
+        BarButtons.Dice = false; app.tick = 0; app.Run(.3); Check("Ohne Würfel: Knopf neben der Pfote", BarButtons.BoxOf(2).Left - BarButtons.BoxOf(0).Right < 10 && BarButtons.BoxOf(2).Left > BarButtons.BoxOf(0).Right); BarButtons.Dice = true;
+        string url = Updater.Source, repo = Updater.Repo; Updater.Repo = "MIKaiwiese/gibt-es-nicht-xyz"; app.CheckUpdate(false); wait(); Check("Prüfung schlägt fehl (" + Updater.Problem + "): Knopf bleibt", Updater.Problem != null && Updater.Ready && Updater.Source == url); Updater.Repo = repo;
+        Updater.Source = new Uri(fresh).AbsoluteUri; app.tick = 0; app.Run(.5); done();
+        Check("Klick auf den Knopf", app.Click(() => BarButtons.BoxOf(2)));
+        for (int i = 0; i < 80 && !File.Exists(Application.ExecutablePath + ".gestartet"); i++) { Application.DoEvents(); System.Threading.Thread.Sleep(100); }
+        Check("Neue Version liegt an Ort und Stelle und wurde gestartet", File.Exists(Application.ExecutablePath + ".gestartet") && new FileInfo(Application.ExecutablePath).Length == new FileInfo(fresh).Length && File.Exists(Application.ExecutablePath + ".old"));
+        done();
     }
 
     // Getrennt aufrufbar, damit nichts anderes die Messung stoert

@@ -47,11 +47,12 @@ partial class App
         if (plants.Count >= MaxPlants) return null;
         var area = Taskbar.Free.IsEmpty ? Taskbar.Walk : Taskbar.Free; double left = Farm.Shown ? Math.Max(area.Left, Farm.Box.Right) : area.Left, right = area.Right - 32 * s;      // rechts steht der Wegweiser
         if (right - left < 60 * s) return null;
+        if (id == null) id = rnd.Next(100) < 2 ? "gold" : Garden[rnd.Next(Garden.Length)];      // nur einmal wuerfeln, nicht bei jedem Vergleich
         for (int i = 0; i < 12; i++)
         {
             double x = left + 8 * s + (right - left - 16 * s) * rnd.NextDouble();
             if (plants.Exists(q => Math.Abs(q.X - x) < 14 * s)) continue;
-            return Seed(FoodDef.All.Find(f => f.Id == (id ?? (rnd.Next(100) < 2 ? "gold" : Garden[rnd.Next(Garden.Length)]))), x, 0);
+            return Seed(FoodDef.All.Find(f => f.Id == id), x, 0);
         }
         return null;
     }

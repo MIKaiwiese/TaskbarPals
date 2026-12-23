@@ -17,7 +17,12 @@ static class Updater
     public static bool Busy;
     static string download;
 
+#if SHEET
+    public static Version Pretend; public static string Source { get { return download; } set { download = value; } }      // Tests: sich als alte Version ausgeben, andere Quelle
+    public static Version Current { get { return Pretend ?? typeof(Updater).Assembly.GetName().Version; } }
+#else
     public static Version Current { get { return typeof(Updater).Assembly.GetName().Version; } }
+#endif
     public static string Show(Version v) { return v.Major + "." + v.Minor + "." + Math.Max(0, v.Build); }
     public static bool Ready { get { return Latest != null && download != null && Latest > Current; } }
 
@@ -66,7 +71,8 @@ static class Updater
                       : "GitHub antwortet mit Fehler " + (int)r.StatusCode;
             }
             catch (Exception e) { error = e.Message; }
-        }).ContinueWith(t => { Busy = false; Latest = found; download = url; Problem = error; done(); }, TaskScheduler.FromCurrentSynchronizationContext());
+            // Bei einem Fehler, zum Beispiel offline, ein schon gefundenes Update behalten
+        }).ContinueWith(t => { Busy = false; if (error == null) { Latest = found; download = url; } Problem = error; done(); }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     // Laedt die neue exe, tauscht sie gegen die laufende und startet sie. quit beendet danach diese Instanz.

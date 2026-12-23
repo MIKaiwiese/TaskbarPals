@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("TaskbarPals")]
 [assembly: AssemblyProduct("TaskbarPals")]
-[assembly: AssemblyVersion("1.5.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
+[assembly: AssemblyVersion("1.6.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
 
 enum Act { Idle, Walk, Run, Sit, Sleep, Eat, Happy }
 
@@ -59,7 +59,7 @@ class Pet
 
 class Item
 {
-    public bool Ball; public double X, H, VX, VY, Life; public int Kicks, Eaten; public FoodDef Treat; public Overlay Win = new Overlay();
+    public bool Ball; public double X, H, VX, VY, Life; public int Kicks, Eaten; public FoodDef Treat; public ToyDef Toy = ToyDef.All[0]; public Overlay Win = new Overlay();
 }
 
 partial class App : ApplicationContext
@@ -118,6 +118,8 @@ partial class App : ApplicationContext
         var soon = new System.Windows.Forms.Timer { Interval = 20000 };      // kurz nach dem Start still nach Updates schauen
         soon.Tick += (s, e) => { soon.Stop(); soon.Dispose(); if (Updater.Repo != "") CheckUpdate(false); };
         soon.Start();
+        updateTimer.Tick += (s, e) => { if (Updater.Repo != "") CheckUpdate(false); }; updateTimer.Start();
+        BarButtons.Update = InstallUpdate;
         SystemEvents.SessionEnding += (s, e) => Save();
     }
 
@@ -453,13 +455,14 @@ partial class App : ApplicationContext
 
     void Kick(Pet p, Item ball, int s)
     {
-        p.Cool = .8; p.Joy = Math.Min(100, p.Joy + 6);
+        bool fan = ball.Toy.Loves(p.Kind); p.Cool = .8; p.Joy = Math.Min(100, p.Joy + (fan ? 12 : 6)); if (fan) p.Show('h', 1);
         if (++ball.Kicks > 5)
         {
-            Drop(ball); Sounds.Play("win");
+            Drop(ball); Sounds.Play(ball.Toy.Snack > 0 ? "eat" : "win");
             foreach (var q in Living) if (q.Act != Act.Sleep && q.Act != Act.Eat) { q.Do(Act.Happy, 1.5); q.Show('h', 2); }
+            if (ball.Toy.Snack > 0) { p.Food = Math.Min(100, p.Food + ball.Toy.Snack); Bubble(p.X, p.Name + " frisst die Wurst auf!"); }
         }
-        else { ball.VX = p.Dir * (90 + rnd.Next(120)) * s; ball.VY = (60 + rnd.Next(40)) * s; Sounds.Play("ball"); }
+        else { ball.VX = p.Dir * (90 + rnd.Next(120)) * s; ball.VY = (60 + rnd.Next(40)) * s * (ball.Toy.Weight < 1 ? .6 : 1); Sounds.Play(ball.Toy.Sound); }
     }
 
     void Go(Pet p, int dir, bool run)
@@ -536,8 +539,8 @@ partial class App : ApplicationContext
         i.Life += dt;
         var eater = pets.Find(p => p.Meal == i);
         if (i.Ball ? i.Life > 25 : eater == null) { Drop(i); return; }
-        i.VY -= 260 * s * dt; i.H += i.VY * dt; i.X += i.VX * dt;
-        if (i.H <= 0) { i.H = 0; i.VY = i.Ball && i.VY < -25 * s ? -i.VY * .65 : 0; i.VX *= .8; }
+        i.VY -= 260 * s * dt * (i.Ball ? i.Toy.Weight : 1); i.H += i.VY * dt; i.X += i.VX * dt;
+        if (i.H <= 0) { i.H = 0; i.VY = i.Ball && i.VY < -25 * s ? -i.VY * i.Toy.Bounce : 0; i.VX *= .8; }
         double top = Math.Max(0, Taskbar.Bounds.Height - 7 * s);      // bleibt immer innerhalb der Leiste
         if (i.H > top) { i.H = top; i.VY = Math.Min(0, i.VY); }
         double min = Taskbar.Walk.Left + 4 * s, max = Taskbar.Walk.Right - 4 * s;
@@ -596,7 +599,7 @@ partial class App : ApplicationContext
 
     void DrawItem(Item i, int s)
     {
-        i.Win.Draw(i.Eaten + "," + s + (i.Treat == null ? "" : i.Treat.Id), () => Art.ToBitmap(Art.Item(i.Ball ? Art.Ball : i.Treat != null ? i.Treat.Art : Art.Food, i.Eaten), s, 0),
+        i.Win.Draw(i.Eaten + "," + s + (i.Ball ? i.Toy.Id : i.Treat == null ? "" : i.Treat.Id), () => Art.ToBitmap(Art.Item(i.Ball ? i.Toy.Art : i.Treat != null ? i.Treat.Art : Art.Food, i.Eaten), s, 0),
             (int)i.X - 7 * s / 2, Taskbar.Bounds.Bottom - 7 * s - (int)i.H);
         i.Win.ClickThrough(true);
     }
@@ -704,13 +707,14 @@ partial class App : ApplicationContext
         p.Show('!', 1);
     }
 
-    void Throw()
+    void Throw(ToyDef toy = null)              // null = irgendetwas
     {
         var live = Living.Where(q => q.Home == 0).ToList();
         if (live.Count == 0 || items.Exists(i => i.Ball)) return;
         int s = Scale(); var p = live[rnd.Next(live.Count)];
         foreach (var q in live) if (q.Act == Act.Sleep) q.Do(Act.Idle, 1);
-        items.Add(new Item { Ball = true, X = p.X, H = 10 * s, VX = p.Dir * 170 * s, VY = 70 * s }); Sounds.Play("ball");
+        toy = toy ?? Pick(ToyDef.All);
+        items.Add(new Item { Ball = true, Toy = toy, X = p.X, H = 10 * s, VX = p.Dir * 170 * s, VY = 70 * s }); Sounds.Play(toy.Sound);
     }
 
     void Remove(Pet p)
@@ -883,17 +887,24 @@ partial class App : ApplicationContext
 
     // ---------- Updates ----------
 
+    readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer { Interval = 15 * 60 * 1000 };      // alle 15 Minuten nachsehen
+    Version told;                              // diese Version wurde schon gemeldet, nicht alle 15 Minuten wieder
     void CheckUpdate(bool loud)
     {
         Updater.Check(() =>
         {
-            if (Updater.Ready) tray.ShowBalloonTip(8000, "Update verfügbar", "TaskbarPals " + Updater.Show(Updater.Latest) + " ist da. Installieren: Menü → Updates.", ToolTipIcon.Info);
+            if (Updater.Ready)
+            {
+                if (loud || told != Updater.Latest) tray.ShowBalloonTip(8000, "Update verfügbar", "TaskbarPals " + Updater.Show(Updater.Latest) + " ist da. Installieren: " + (BarButtons.Side == 2 ? "Menü → Update." : "Klick auf den Pfeil-Knopf in der Leiste."), ToolTipIcon.Info);
+                told = Updater.Latest;
+            }
             else if (loud) tray.ShowBalloonTip(5000, "Updates", Updater.Problem ?? "Du hast die neueste Version (" + Updater.Show(Updater.Current) + ").", Updater.Problem != null ? ToolTipIcon.Warning : ToolTipIcon.Info);
         });
     }
 
     void InstallUpdate()
     {
+        if (!Updater.Ready || Updater.Busy) return;      // laedt schon oder sieht gerade nach
         tray.ShowBalloonTip(4000, "Update", "Version " + Updater.Show(Updater.Latest) + " wird geladen …", ToolTipIcon.Info);
         Updater.Install(msg => tray.ShowBalloonTip(8000, "Update fehlgeschlagen", msg, ToolTipIcon.Error), Quit);
     }
@@ -906,6 +917,9 @@ static class Program
     {
 #if SHEET
         if (args[0] == "app") { Application.EnableVisualStyles(); if (args.Length > 2) App.Part = int.Parse(args[2]); App.TestAll(args[1]); return; }
+        if (args[0] == "--updated") { File.WriteAllText(Application.ExecutablePath + ".gestartet", "ok"); return; }      // Update-Test: die neue Version laeuft
+        if (args[0] == "update") { Application.EnableVisualStyles(); App.TestUpdate(args[1], args[2]); return; }
+        if (args[0] == "soak") { Application.EnableVisualStyles(); App.TestSoak(args[1]); return; }
         if (args[0] == "bar") { Application.EnableVisualStyles(); App.TestBar(args[1]); return; }
         if (args[0] == "leak") { Application.EnableVisualStyles(); App.TestLeak(args[1]); return; }
         if (args[0] == "speed") { Application.EnableVisualStyles(); App.TestSpeed(args[1]); return; }

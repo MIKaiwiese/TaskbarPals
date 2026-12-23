@@ -143,6 +143,7 @@ partial class App
 
     void Flee(Crate c, int s)
     {
+        foreach (var p in pets) if (p.GoingHome == 1 && Math.Abs(p.X - c.X) < (c.Def.Radius + 6) * s) p.GoingHome = 0;      // wer gerade heimgeht, dreht auch um
         foreach (var p in pets.Where(p => CanFetch(p) && c.Finder != p && Math.Abs(p.X - c.X) < (c.Def.Radius + 6) * s))
         {
             if (p.Act == Act.Sleep) p.Do(Act.Idle, 1);

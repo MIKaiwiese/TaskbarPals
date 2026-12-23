@@ -144,13 +144,13 @@ static class BarButtons
 {
     public static int Side;                    // 0 links, 1 rechts, 2 aus
     public static bool Dice = true;
-    public static Action<Rectangle> Menu = r => { }; public static Action Roll = () => { }, Pressed = () => { };
+    public static Action<Rectangle> Menu = r => { }; public static Action Roll = () => { }, Pressed = () => { }, Update = () => { };
     class Knob { public Overlay Win; public bool Hot; public Rectangle Box; public string Icon; }
-    static Knob menu, dice; static ToolTip tip;
+    static Knob menu, dice, update; static ToolTip tip;
 
     static int Size { get { return Math.Max(16, Taskbar.Bounds.Height * 5 / 6); } }
     const int Gap = 4;
-    public static int Reserve { get { return Side == 2 ? 0 : (Dice ? 2 : 1) * (Size + Gap) + Gap; } }
+    public static int Reserve { get { return Side == 2 ? 0 : (1 + (Dice ? 1 : 0) + (Updater.Ready ? 1 : 0)) * (Size + Gap) + Gap; } }
 
     static Knob Make(string icon, string text, Action<Knob> click)
     {
@@ -180,16 +180,19 @@ static class BarButtons
     }
 
 #if SHEET
-    public static Overlay WinOf(int i) { return (i == 0 ? menu : dice).Win; }
-    public static bool Owns(IntPtr h) { return menu.Win.Handle == h || dice.Win.Handle == h; }
-    public static Rectangle BoxOf(int i) { return (i == 0 ? menu : dice).Box; }
+    static Knob At(int i) { return i == 0 ? menu : i == 1 ? dice : update; }
+    public static Overlay WinOf(int i) { return At(i).Win; }
+    public static bool Owns(IntPtr h) { return menu.Win.Handle == h || dice.Win.Handle == h || update != null && update.Win.Handle == h; }
+    public static Rectangle BoxOf(int i) { return At(i).Box; }
+    public static bool UpdateShown { get { return update != null && update.Win.Showing; } }
 #endif
     static void Show(Knob k, int index, bool raise)
     {
         int size = Size; var gap = Taskbar.Gap;
         int x = Side == 0 ? gap.Left + Gap + index * (size + Gap) : gap.Right - (index + 1) * (size + Gap);
         k.Box = new Rectangle(x, gap.Top + (gap.Height - size) / 2, size, size);
-        k.Win.Draw(k.Icon + size + k.Hot, () => Paint(k.Icon, size, k.Hot), k.Box.X, k.Box.Y);
+        bool lit = k.Hot || k == update && (Updater.Busy || DateTime.Now.Second % 4 == 0);      // der Update-Knopf blinkt ab und zu
+        k.Win.Draw(k.Icon + size + lit, () => Paint(k.Icon, size, lit), k.Box.X, k.Box.Y);
         k.Win.SetShown(true);
         if (raise) k.Win.Raise();
     }
@@ -205,5 +208,13 @@ static class BarButtons
         if (menu == null) return;
         if (show) Show(menu, 0, raise); else menu.Win.SetShown(false);
         if (show && Dice) Show(dice, 1, raise); else dice.Win.SetShown(false);
+        if (Updater.Ready && show)
+        {
+            if (update == null) update = Make("update", "", k => Update());
+            string text = "Update auf Version " + Updater.Show(Updater.Latest) + " installieren";
+            if (tip.GetToolTip(update.Win) != text) tip.SetToolTip(update.Win, text);
+            Show(update, Dice ? 2 : 1, raise);
+        }
+        else if (update != null) update.Win.SetShown(false);
     }
 }
