@@ -73,7 +73,10 @@ class GearDef
         Weapon("golddildo","Goldener Dildo",        3, '*', 15, 0, ".yy./yyyy/yoyy/.yy./.yy./.yo./yyyy/yyyy"),
     };
 
-    public static GearDef Find(string id) { return id == null ? null : All.Find(g => g.Id == id); }
+    // Halstuecher in der Farbe der Gang, keine Beute. "band:" + Farbe
+    static readonly Dictionary<string, GearDef> bands = "rbyvgo".ToDictionary(c => "band:" + c, c => new GearDef { Id = "band:" + c, Title = "Gang-Halstuch", Slot = 2, Stat = '-', Style = 'B', Color = c });
+    public static GearDef Find(string id) { GearDef b; return id == null ? null : id.StartsWith("band:") ? bands.TryGetValue(id, out b) ? b : null : All.Find(g => g.Id == id); }
+    public bool Gun { get { return Slot == 3 && Lift > 0 && Id != "cuffs"; } }
 
     // Getragenes mit der Waffe der gerade benutzten Attacke statt der eigenen
     public static string[] Holding(string[] gear, string wield, double left)

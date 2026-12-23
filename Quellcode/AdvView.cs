@@ -58,15 +58,15 @@ static class AdvView
         return Art.Extra(ch);
     }
 
-    static Bitmap MakeChunk(int seed, int index, int s, int h, int rows)
+    static Bitmap MakeChunk(int seed, int[] lands, int index, int s, int h, int rows)
     {
         var bmp = new Bitmap(Chunk * s, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         int first = index * Chunk;
         using (var g = Graphics.FromImage(bmp))
         {
             var c = new Scene.Canvas { G = g, S = s, H = h, Rows = rows };
-            g.Clear(Scene.C(Biomes[Adventure.BiomeAt(seed, first)].Sky));
-            int[] near = { Adventure.BiomeAt(seed, first - 20), Adventure.BiomeAt(seed, first + Chunk + 20) };
+            g.Clear(Scene.C(Biomes[Adventure.BiomeAt(seed, first, lands)].Sky));
+            int[] near = { Adventure.BiomeAt(seed, first - 20, lands), Adventure.BiomeAt(seed, first + Chunk + 20, lands) };
             bool border = near[0] != near[1];
             for (int x = 0; x < Chunk; x++)
             {
@@ -76,7 +76,7 @@ static class AdvView
                 {
                     // Uebergang zwischen zwei Landschaften ausgefranst
                     int at = border ? col + (int)(Scene.Hash(col * 131 + y) % 25) - 12 : col;
-                    var b = Biomes[Adventure.BiomeAt(seed, at)]; int up = rows - 1 - y;
+                    var b = Biomes[Adventure.BiomeAt(seed, at, lands)]; int up = rows - 1 - y;
                     int color = up == 0 ? b.Base : up <= 1 ? b.Top : up == 2 && Scene.Hash(col + 9000) % 3 == 0 ? b.Top : up < 2 + hill ? b.Hill : b.Sky;
                     if (up > 9 && (b.Sky == 0x2A2444 || b.Sky == 0x241F3A) && Scene.Hash(col * 57 + y) % 90 == 0) color = 0xE8E6C8;
                     c.Px(x, y, Scene.C(color));
@@ -85,7 +85,7 @@ static class AdvView
             for (int cell = first / 17 - 1; cell * 17 < first + Chunk; cell++)
             {
                 uint r = Scene.Hash(cell + seed); if (r % 10 > 5) continue;
-                var b = Biomes[Adventure.BiomeAt(seed, cell * 17 + 5)]; var art = b.Plants[r / 10 % (uint)b.Plants.Length];
+                var b = Biomes[Adventure.BiomeAt(seed, cell * 17 + 5, lands)]; var art = b.Plants[r / 10 % (uint)b.Plants.Length];
                 for (int y = 0; y < art.Length; y++)
                     for (int x = 0; x < art[y].Length; x++)
                     {
@@ -136,7 +136,7 @@ static class AdvView
     static Bitmap Render(Adventure a, Rectangle free, int s)
     {
         int h = free.Height, rows = h / s, w = free.Width, lead = Lead(w, s);
-        string ck = a.Seed + "," + s + "," + h;
+        string ck = a.Quest.Id + a.Seed + "," + s + "," + h;
         if (ck != chunkKey) { foreach (var b in chunks.Values) b.Dispose(); chunks.Clear(); chunkKey = ck; }
         var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         int left = (int)Math.Floor(a.X * s) - lead;                        // Weltposition des linken Rands in Pixeln
@@ -147,7 +147,7 @@ static class AdvView
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
             for (int i = from; i <= to; i++)
             {
-                Bitmap c; if (!chunks.TryGetValue(i, out c)) chunks[i] = c = MakeChunk(a.Seed, i, s, h, rows);
+                Bitmap c; if (!chunks.TryGetValue(i, out c)) chunks[i] = c = MakeChunk(a.Seed, a.Quest.Lands, i, s, h, rows);
                 g.DrawImage(c, i * cw - left, 0, cw, h);
             }
             foreach (var e in a.Road)
@@ -174,7 +174,7 @@ static class AdvView
                 char em = a.Camp > 0 ? 'z' : p.St.Stun > 0 ? 'z' : p.Emote;
                 bool fly = !down && (p.Kind.Fly == 2 || p.Kind.Fly == 1 && walk);
                 int frame = (int)((a.T + i * .13) * (fly ? 9 : walk ? 7 : 2)) % 4;
-                g.DrawImage(Sprite(p.Look, s, h, 1, frame, walk, down, down || p.HitT > .1, em, GearDef.Holding(p.Gear, p.Wield, p.WieldT), fly, fly ? 3 : 0), x - Art.W * s / 2, 0, Art.W * s, h);
+                g.DrawImage(Sprite(p.Look, s, h, 1, frame, walk, down, down || p.HitT > .1, em, GearDef.Holding(p.Shown, p.Wield, p.WieldT), fly, fly ? 3 : 0), x - Art.W * s / 2, 0, Art.W * s, h);
                 double hp = p.Hp / Adventure.MaxHp(p);
                 Bar(g, x - 7 * s, 2, 14 * s, Math.Max(2, s), hp, hp > .5 ? Color.FromArgb(96, 210, 96) : hp > .25 ? Color.Gold : Color.OrangeRed);
                 if (a.Waiting == p && (int)(a.T * 3) % 2 == 0)      // wer gerade am Zug ist
@@ -183,7 +183,7 @@ static class AdvView
             foreach (var f in a.Fx) Text(g, f.Text, (float)(f.X * s) - left - f.Text.Length * font.Size * .28f, (float)(h * .42 - f.Age * h * .24), f.Color);
 
             // Anzeige links: Auftrag, Fortschritt, Landschaft
-            string place = Adventure.BiomeNames[Adventure.BiomeAt(a.Seed, a.X)];
+            string place = Adventure.BiomeNames[Adventure.BiomeAt(a.Seed, a.X, a.Quest.Lands)];
             Text(g, a.Quest.Title + Note, 6, 1, Color.White);
             if (a.Quest.Minutes > 0) Bar(g, 9, h / 2 - 1, 130, 4, a.Progress, Color.Gold); else Text(g, (int)(a.X / 10) + " m", 6, h * .33f, Color.Gold);
             Text(g, place, 6, h - font.Height - 2, Color.Gainsboro);

@@ -70,7 +70,7 @@ partial class App
         menu.Items.Add(Sub("Hauptmenü", "paw", MainItems));
     }
 
-    static Bitmap Face(Pet p) { return p.Alive ? Portrait(p.Look, p.Gear) : Portrait(Species.Grave); }
+    static Bitmap Face(Pet p) { return p.Alive ? Portrait(p.Look, p.Shown) : Portrait(Species.Grave); }
 
     void MainItems(ToolStripItemCollection c)
     {
@@ -91,7 +91,8 @@ partial class App
 
         if (viewAdv) c.Add(Mi("Nach Hause wechseln", "house", () => Switch(null)));
         c.Add(Sub("Abenteuer" + (advs.Count > 0 ? "  (" + advs.Count + " unterwegs)" : ""), "sword", QuestItems));
-        c.Add(Mi("Abenteuerbuch …", "book", () => AdvForms.Book(pets, advs)));
+        c.Add(Mi("Abenteuerbuch …", "book", () => AdvForms.Book(pets, advs, q => { var g = GangOf(q); return g == null ? "–" : g.Name; })));
+        c.Add(Sub("Gangs und Gefechte" + (war != null ? "  (läuft gerade)" : ""), "skull", WarItems));
         c.Add(Line());
 
         c.Add(Sub("Airdrop", "drop", DropItems));
@@ -106,13 +107,18 @@ partial class App
     void AnimalItems(ToolStripItemCollection c)
     {
         Func<Pet, ToolStripItem> one = q => Sub(q.Name, Face(q), x => PetItems(x, q));
-        var live = Living.OrderBy(q => q.Name).ToList(); var dead = pets.Where(q => !q.Alive).ToList();
+        var live = Living.OrderBy(q => q.Name).ToList(); var dead = pets.Where(q => !q.Alive && q.Back <= 0).ToList(); var back = pets.Where(q => !q.Alive && q.Back > 0).ToList();
         if (live.Count <= 14) foreach (var q in live) c.Add(one(q));
         else foreach (var g in live.GroupBy(q => q.Kind.Id).OrderBy(g => g.First().Kind.Title))
         {
             var list = g.ToList(); var kind = list[0].Kind;
             c.Add(list.Count == 1 ? one(list[0]) : Sub(kind.Title + "  (" + list.Count + ")", Portrait(kind), x => { foreach (var q in list) x.Add(one(q)); }));
         }
+        if (back.Count > 0) c.Add(Sub("Ausgeschaltet, kommen wieder  (" + back.Count + ")", "bolt", x =>
+        {
+            foreach (var q in back) x.Add(one(q));
+            x.Add(Line()); x.Add(Mi("Alle sofort zurückholen", "heart", () => back.Where(pets.Contains).ToList().ForEach(Revive)));
+        }));
         if (dead.Count == 0) return;
         if (live.Count > 0) c.Add(Line());
         c.Add(Sub("Friedhof  (" + dead.Count + ")", "grave", x =>
@@ -153,12 +159,15 @@ partial class App
         if (!p.Alive)
         {
             c.Add(Info(p.Kind.Title + " – " + p.Dead, Icons.Get("grave")));
-            c.Add(Mi("Grabstein entfernen", "trash", () => Remove(p)));
+            if (p.Back > 0) { c.Add(Info("Steht " + Wait(p.Back) + " wieder auf", Icons.Get("clock"))); c.Add(Mi("Sofort zurückholen", "heart", () => Revive(p))); }
+            else c.Add(Mi("Grabstein entfernen", "trash", () => Remove(p)));
             return;
         }
         c.Add(Info(p.Kind.Title + (p.Baby ? "-Baby" : "") + " – " + p.Mood, Icons.Get("info")));
         c.Add(Info("Stufe " + p.Level + "  ·  EP " + (int)p.Xp + " / " + (int)Adventure.Need(p.Level), Icons.Get("star")));
         c.Add(Info("Satt " + (int)p.Food + " %  ·  Freude " + (int)p.Joy + " %", Icons.Get("bowl")));
+        c.Add(Info(p.Defuse == 0 ? "Bomben entschärfen: noch nicht gelernt (Abenteuer „Die Bombenschule“)" : "Bomben entschärfen: Stufe " + p.Defuse + " von " + Adventure.MaxDefuse + "  (" + BombDef.All.Min(b => b.Chance(p.Defuse)) + "–" + BombDef.All.Max(b => b.Chance(p.Defuse)) + " %)", Icons.Get("bomb")));
+        if (p.Life < 99 || p.Side > 0) c.Add(Info("Leben " + (int)p.Life + " %", Icons.Get("heart")));
         if (p.Parents != "") c.Add(Info("Kind von " + p.Parents, Icons.Get("egg")));
         if (p.Baby) c.Add(Info("Erwachsen in " + Math.Max(1, (int)Math.Ceiling((Pet.GrowTime - p.Age) / 60)) + " Min.", Icons.Get("clock")));
         if (p.Food <= 0) c.Add(Info("Verhungert in " + Math.Max(1, (int)Math.Ceiling((StarveTime - p.Starve) / 60)) + " Min.!", Icons.Get("skull")));
@@ -180,6 +189,17 @@ partial class App
         }
         c.Add(Line());
         c.Add(GearMenu(p));
+        if (!p.Baby)
+        {
+            var mine = GangOf(p);
+            c.Add(Sub("Gang: " + (mine == null ? "keine" : mine.Name), "flag", x =>
+            {
+                x.Add(Option("Keine", mine == null, () => Join(p, null)));
+                foreach (var g in gangs) { var gg = g; var o = Option(g.Name + "  (" + Members(g).Count() + " von " + GangSize + ")", mine == g, () => { if (gangs.Contains(gg)) Join(p, gg); }); o.Enabled = mine == g || Members(g).Count() < GangSize; x.Add(o); }
+                x.Add(Line());
+                var make = Mi("Neue Gang gründen …", "plus", () => { string n = Ask("", "Name der Gang"); if (n == null) return; Join(p, null); var g = Found(n); if (g != null) { Join2(p, g); Save(); } }); make.Enabled = gangs.Count < MaxGangs; x.Add(make);
+            }));
+        }
         c.Add(Sub("Attacken", "bolt", x => MoveItems(x, p)));
         c.Add(Sub("Aussehen", "brush", x =>
         {
@@ -276,6 +296,7 @@ partial class App
                 if (a != view || !viewAdv) s.Add(Mi("Ansehen", "eye", () => { if (advs.Contains(a)) Switch(a); }));
                 foreach (var q in a.Party) s.Add(Info(q.Name + "  –  Stufe " + q.Level + ", Leben " + (int)q.Hp + " / " + (int)Adventure.MaxHp(q), Portrait(q.Look, q.Gear)));
                 s.Add(Line());
+                if (a.Own) { s.Add(Info("Auf eigene Faust losgezogen", Icons.Get("info"))); if (manual) s.Add(Mi("Kämpfe hier auch selbst steuern", "sword", () => a.Own = false)); }
                 s.Add(Mi("Heimrufen (Beute behalten)", "house", () => { if (advs.Contains(a)) EndAdventure(a, false); }));
             }));
         }
@@ -285,17 +306,73 @@ partial class App
         start.Enabled = able && room && !Cryo.On; c.Add(start);
         if (advs.Count > 1) c.Add(Mi("Alle heimrufen", "house", () => advs.ToList().ForEach(a => EndAdventure(a, false))));
         c.Add(Toggle("Kämpfe selbst steuern", manual, () => manual = !manual));
+        c.Add(Toggle("Tiere ziehen auch selbst los", roam, () => roam = !roam));
+    }
+
+    void WarItems(ToolStripItemCollection c)
+    {
+        c.Add(Info(war != null ? war.Name[0] + " gegen " + war.Name[1] : warMode == 0 ? "Zurzeit herrscht Frieden" : warMinutes == 0 ? "Gefechte nur von Hand" : "Nächstes Gefecht: " + Wait(warIn), Icons.Get("info")));
+        if (war != null) c.Add(Mi("Gefecht abbrechen", "exit", () => EndWar(-1, true)));
+        else
+        {
+            var now = Mi("Gefecht jetzt starten", "bomb", () =>
+            {
+                if (viewAdv) Switch(null);
+                if (!StartWar(true)) tray.ShowBalloonTip(6000, "Keine Gegner", "Draußen braucht es mindestens zwei erwachsene Tiere, die nicht zur selben Gang gehören.", ToolTipIcon.Info);
+            });
+            now.Enabled = warMode > 0 && visible && !Cryo.On; c.Add(now);
+        }
+        c.Add(Line());
+        c.Add(Info("Wer ausgeschaltet wird …", Icons.Get("skull")));
+        c.Add(Option("… steht nach 10 Minuten wieder auf", warMode == 1, () => warMode = 1));
+        c.Add(Option("… ist endgültig weg (Grabstein)", warMode == 2, () => warMode = 2));
+        c.Add(Option("Frieden: keine Gefechte", warMode == 0, () => { warMode = 0; EndWar(-1, true); }));
+        var often = Sub("Wie oft: " + (warMinutes == 0 ? "nur von Hand" : "alle " + warMinutes + " Minuten"), "clock", x =>
+        {
+            int[] steps = { 5, 15, 30, 60 }; Action<int> set = m => { warMinutes = m; warIn = Math.Max(1, m) * 60; };
+            foreach (int m in steps) { int v = m; x.Add(Option("Alle " + m + " Minuten", warMinutes == m, () => set(v))); }
+            x.Add(Option("Nur von Hand", warMinutes == 0, () => set(0)));
+        });
+        often.Enabled = warMode > 0; c.Add(often);
+        c.Add(Line());
+        if (gangs.Count == 0) c.Add(Info("Noch keine Gang. Gründen: Rechtsklick auf ein Tier → Gang", Icons.Get("flag")));
+        foreach (var g in gangs)
+        {
+            var gg = g; var all = Members(g).ToList();
+            c.Add(Sub(g.Name + "  (" + all.Count + ")", Swatch(Art.Extra(g.Color)), x =>
+            {
+                foreach (var q in all) x.Add(Info(q.Name + "  –  Stufe " + q.Level + (q.Alive ? "" : ", ausgeschaltet"), Face(q)));
+                x.Add(Line());
+                x.Add(Mi("Umbenennen …", "pencil", () => { string n = Ask(gg.Name, "Name der Gang"); if (n != null) { gg.Name = n; Save(); } }));
+                x.Add(Mi("Gang auflösen", "trash", () => { Dissolve(gg); Save(); }));
+            }));
+        }
+        c.Add(Toggle("Gangs bilden sich von selbst", gangAuto, () => gangAuto = !gangAuto));
+        c.Add(Line());
+        var stock = BombDef.All.Where(b => Bag.Count(Bag.Bombs, b.Id) > 0).Select(b => Bag.Count(Bag.Bombs, b.Id) + "× " + b.Title).ToList();
+        c.Add(Info("Bombenlager: " + (stock.Count == 0 ? "leer (entschärfte Bomben landen hier)" : string.Join(", ", stock)), Icons.Get("bomb")));
     }
 
     void DropItems(ToolStripItemCollection c)
     {
         c.Add(Info(Cryo.On ? "Pause während des Kryoschlafs" : dropMinutes == 0 ? "Zurzeit fliegt kein Flugzeug" : "Nächstes Flugzeug: " + Wait(dropIn), Icons.Get(dropLoad == 1 ? "bomb" : "plane")));
         var now = Mi(callIn > 0 ? "Flugzeug rufen (wieder " + Wait(callIn) + ")" : "Flugzeug jetzt rufen", "plane", () => { if (callIn <= 0 && plane == null) { if (viewAdv) Switch(null); Launch(Scale()); } });
-        now.Enabled = callIn <= 0 && plane == null && visible && !Cryo.On && crates.Count < MaxCrates; c.Add(now);
+        now.Enabled = callIn <= 0 && plane == null && visible && !Cryo.On && crates.Count(k => !k.Opened) < MaxCrates; c.Add(now);
         c.Add(Line());
         c.Add(Info("Was wird abgeworfen?", Icons.Get("drop")));
-        string[] loads = { "Kisten", "Bomben (Klick entschärft)", "Zufällig: Kisten oder Bomben" };
-        for (int i = 0; i < 3; i++) { int v = i; c.Add(Option(loads[i], dropLoad == i, () => dropLoad = v)); }
+        string[] loads = { "Kisten", "Bomben (Klick entschärft)", "Zufällig: Kisten oder Bomben", "Nur Waffenkisten" };
+        for (int i = 0; i < loads.Length; i++) { int v = i; c.Add(Option(loads[i], dropLoad == i, () => dropLoad = v)); }
+        var sorts = Sub("Bombenarten  (" + BombDef.Picked.Count + " von " + BombDef.All.Count + ")", "bomb", x =>
+        {
+            foreach (var b in BombDef.All)
+            {
+                var d = b; bool on = BombDef.Picked.Contains(b.Id);
+                var t = Toggle(b.Title + "  –  " + b.Info, on, () => { if (on) BombDef.Picked.Remove(d.Id); else BombDef.Picked.Add(d.Id); }); t.Enabled = !on || BombDef.Picked.Count > 1; x.Add(t);      // eine muss uebrig bleiben
+            }
+            x.Add(Line()); x.Add(Mi("Alle Arten", "bomb", () => { foreach (var b in BombDef.All) BombDef.Picked.Add(b.Id); Save(); }));
+            foreach (var b in BombDef.All) { var d = b; x.Add(Mi("Nur " + b.Title, Crate.DrawBomb(b, true, false, 2), () => { BombDef.Picked.Clear(); BombDef.Picked.Add(d.Id); Save(); })); }
+        });
+        sorts.Enabled = dropLoad == 1 || dropLoad == 2; c.Add(sorts);
         c.Add(Line());
         c.Add(Info("Wie oft?", Icons.Get("clock")));
         int[] steps = { 5, 10, 15, 30, 60, 120 };
@@ -324,6 +401,7 @@ partial class App
         c.Add(Toggle("Bäume und Blumen", Scene.Plants, () => Scene.Plants = !Scene.Plants));
         c.Add(Toggle("Wolken", Scene.Clouds, () => Scene.Clouds = !Scene.Clouds));
         c.Add(Toggle("Sonne und Mond", Scene.Sky, () => Scene.Sky = !Scene.Sky));
+        c.Add(Toggle("Nahrung wächst  (Klick erntet Reifes)", grow, () => grow = !grow));
         c.Add(Line());
         c.Add(Sub("Haus", "house", x =>
         {
@@ -417,7 +495,12 @@ partial class App
 
     static void TestRun(string dir)
     {
-        Dir = Path.Combine(dir, "save"); if (Directory.Exists(Dir)) Directory.Delete(Dir, true);
+        Dir = Path.Combine(dir, "save"); if (Directory.Exists(Dir)) Directory.Delete(Dir, true); Directory.CreateDirectory(dir);
+        if (Part > 0)          // die langsamen Teile einzeln, damit sie nebeneinander laufen koennen
+        {
+            Cryo.Auto = false; Sounds.Mode = 0; var one = new App(); one.timer.Stop(); one.warMinutes = 0; one.roam = one.grow = one.gangAuto = false; one.dropMinutes = 0; one.Run(4); Farm.On = false; foreach (var p in one.pets) one.Leave(p);
+            TestNew(one, one.Scale(), dir); one.tray.Dispose(); return;
+        }
         // Kryoschlaf: Zeitrechnung
         Cryo.Start = 2; var fr = new DateTime(2026, 12, 18, 17, 0, 0);
         Check("Freitag 16:59 wach", !Cryo.Active(fr.AddMinutes(-1))); Check("Freitag 17:00 eingefroren", Cryo.Active(fr));
@@ -437,16 +520,25 @@ partial class App
         {
             g.Clear(Color.FromArgb(120, 170, 220));
             using (var p = Crate.Plane(4, 1, 0)) g.DrawImageUnscaled(p, 10, 10); using (var p = Crate.Plane(4, -1, 1)) g.DrawImageUnscaled(p, 130, 10);
-            int x = 10; foreach (char k in "fsgbxp") { using (var c = Crate.Draw(k, false, 4)) g.DrawImageUnscaled(c, x, 70); using (var c = Crate.Draw(k, true, 4)) g.DrawImageUnscaled(c, x + 70, 98); x += 145; }
+            int x = 10; foreach (char k in "fsgwxp") { using (var c = Crate.Draw(k, false, 4)) g.DrawImageUnscaled(c, x, 70); using (var c = Crate.Draw(k, true, 4)) g.DrawImageUnscaled(c, x + 70, 98); x += 145; }
             x = 0; foreach (var id in new[] { "cat", "trex", "rock", "unicorn", "bat" }) { using (var c = Art.ToBitmap(Art.Freeze(Art.Pet(Species.Find(id), 24, x % 2 == 0 ? 1 : -1, 0, false, true, true, false, 1, ' '), x == 136 ? 8 : -1), 4, 0)) g.DrawImageUnscaled(c, x, 150); x += 136; }
-            using (var n = Crate.DrawBomb(false, false, 4)) g.DrawImageUnscaled(n, 700, 10); using (var n = Crate.DrawBomb(true, false, 4)) g.DrawImageUnscaled(n, 750, 10); using (var n = Crate.DrawBomb(true, true, 4)) g.DrawImageUnscaled(n, 800, 10);
-            for (int f = 0; f < 6; f++) using (var n = Crate.DrawBoom(f, 4)) g.DrawImageUnscaled(n, f * 140, 245);
+            for (int f = 0; f < 6; f++) using (var n = Crate.DrawBoom(BombDef.All[f], 3, 4)) g.DrawImageUnscaled(n, f * 140, 245);
             using (var n = Crate.Note("Futterkiste: 2× Karotte, 1× Torte", 14)) g.DrawImageUnscaled(n, 260, 20);
             using (var n = BarButtons.Paint("paw", 40, false)) g.DrawImageUnscaled(n, 600, 15); using (var n = BarButtons.Paint("dice", 40, true)) g.DrawImageUnscaled(n, 645, 15);
             b.Save(Path.Combine(dir, "drop.png"));
         }
+        using (var b = new Bitmap(900, 230)) using (var g = Graphics.FromImage(b))
+        {
+            g.Clear(Color.FromArgb(120, 170, 220)); int x = 10;
+            foreach (var d in BombDef.All) { using (var n = Crate.DrawBomb(d, false, false, 4)) g.DrawImageUnscaled(n, x, 5); using (var n = Crate.DrawBomb(d, true, false, 4)) g.DrawImageUnscaled(n, x + 46, 5); using (var n = Crate.DrawBomb(d, true, true, 4)) g.DrawImageUnscaled(n, x + 92, 5); x += 146; }
+            x = 10; foreach (var id in Garden.Concat(new[] { "gold" })) { using (var n = Plant.Draw(FoodDef.All.Find(q => q.Id == id), 3, 4)) g.DrawImageUnscaled(n, x, 65); x += 46; }
+            for (int i = 0; i < 3; i++) { using (var n = Plant.Draw(FoodDef.All[0], i, 4)) g.DrawImageUnscaled(n, x, 65); x += 46; }
+            using (var n = Missile.Draw(BombDef.Grenade, null, 4)) g.DrawImageUnscaled(n, x, 65); using (var n = Missile.Draw(null, GearDef.Find("rifle"), 4)) g.DrawImageUnscaled(n, x + 40, 65); using (var n = Missile.Draw(null, GearDef.Find("squirt"), 4)) g.DrawImageUnscaled(n, x + 80, 65);
+            x = 0; foreach (char k in "rbyvgo") { var p = new Pet { Kind = Species.All[x / 136 * 3], Band = k }; using (var n = Art.ToBitmap(Art.Pet(p.Look, 24, 1, 0, false, false, false, false, 0, ' ', false, p.Shown), 4, 0)) g.DrawImageUnscaled(n, x, 125); x += 136; }
+            b.Save(Path.Combine(dir, "new.png"));
+        }
 
-        var app = new App(); app.timer.Stop();
+        var app = new App(); app.timer.Stop(); app.warMinutes = 0; app.roam = app.grow = app.gangAuto = false; app.dropMinutes = 30;
         Run2(app, dir);
     }
 
@@ -461,22 +553,23 @@ partial class App
 
         // Airdrop: jede Sorte auspacken, dann ein echter Flug
         Bag.Foods.Clear();
-        foreach (char k in "fsgbxp") { var c = new Crate { Kind = k, X = 500 }; app.crates.Add(c); int before = app.Population; app.Open(c, null); Check("Kiste " + k + ": " + c.Text, c.Opened && c.Text != "" && (k != 'p' || app.Population == before + 1)); }
+        foreach (char k in "fsgwbxp") { var c = new Crate { Kind = k, X = 500 }; app.crates.Add(c); int before = app.Population; app.Open(c, null); Check("Kiste " + k + ": " + c.Text, c.Opened && c.Text != "" && (k != 'p' || app.Population == before + 1)); }
         app.Run(.1); foreach (var c in app.crates) c.Age = 99; app.Run(.1); Check("Kisten räumen sich weg", app.crates.Count == 0 && app.notes.Count == 0);
         // Bomben: Flucht, Knall, Entschaerfen
         {
             int s = app.Scale(); Farm.On = false; foreach (var p in app.pets) app.Leave(p); app.visible = true; Bag.Foods.Clear();
             var brave = app.Living.First(); brave.X = (Taskbar.Walk.Left + Taskbar.Walk.Right) / 2 + 5; brave.Joy = 80; brave.Do(Act.Sleep, 60);
             var c = new Crate { Kind = '!', X = brave.X - 5, H = 5 }; app.crates.Add(c); int all0 = app.Population; double x0 = brave.X;
-            for (int i = 0; i < 400 && !c.Opened; i++) { app.visible = true; app.StepAirdrop(.03, s, true); app.StepPet(brave, .03, s); }
-            Check("Bombe: Tier wacht auf und läuft weg (" + (int)Math.Abs(brave.X - x0) + " px), Knall nach " + c.Landed.ToString("0.0") + " s, niemand fehlt: " + c.Text, c.Boom && brave.X - x0 > 30 && brave.Alive && app.Population == all0 && brave.Joy >= 69);
-            var d = new Crate { Kind = '!', X = c.X, Landed = 1 }; app.crates.Add(d); app.Open(d, null); for (int i = 0; i < 200; i++) app.StepAirdrop(.03, s, true); Check("Bombe: Klick entschärft, danach kein Knall: " + d.Text, d.Opened && !d.Boom);
+            for (int i = 0; i < 400 && app.crates.Contains(c); i++) { app.visible = true; app.StepAirdrop(.03, s, true); app.StepPet(brave, .03, s); }
+            Check("Bombe: Tier wacht auf und läuft weg (" + (int)Math.Abs(brave.X - x0) + " px), Knall nach " + c.Landed.ToString("0.0") + " s, niemand fehlt: " + app.crates.Last().Text, app.crates.Any(k => k.Boom) && brave.X - x0 > 30 && brave.Alive && app.Population == all0 && brave.Joy >= 69);
+            var d = new Crate { Kind = '!', X = c.X, Landed = 1 }; app.crates.Add(d); app.Open(d, null); for (int i = 0; i < 200; i++) app.StepAirdrop(.03, s, true); Check("Bombe: Klick entschärft, danach kein Knall: " + d.Text, d.Opened && !d.Boom && Bag.Count(Bag.Bombs, "classic") == 1);
+            TestNew(app, s, dir);
             foreach (var k in app.crates.ToList()) k.Age = 99; app.Run(.1);
-            foreach (int load in new[] { 0, 1, 2 })
+            foreach (int load in new[] { 0, 1, 2, 3 })
             {
                 app.dropLoad = load; int bombs = 0, boxes = 0;
                 for (int i = 0; i < 40; i++) { app.Launch(s); app.planeX = app.dropX; app.StepAirdrop(0, s, true); foreach (var k in app.crates.ToList()) { if (k.Bomb) bombs++; else boxes++; app.crates.Remove(k); k.Win.Dispose(); } app.plane.Dispose(); app.plane = null; }
-                Check("Ladung " + load + ": " + boxes + " Kisten, " + bombs + " Bomben", load == 0 ? bombs == 0 && boxes == 40 : load == 1 ? boxes == 0 && bombs == 40 : boxes > 5 && bombs > 5);
+                Check("Ladung " + load + ": " + boxes + " Kisten, " + bombs + " Bomben", load == 0 || load == 3 ? bombs == 0 && boxes == 40 : load == 1 ? boxes == 0 && bombs == 40 : boxes > 5 && bombs > 5);
             }
             app.dropLoad = 0; app.callIn = 0; Farm.On = true;
         }
@@ -494,7 +587,8 @@ partial class App
         // Mehrere Abenteuer gleichzeitig
         while (app.Living.Count(p => !p.Baby) < 8) app.AddRandom(1);
         var pool = app.Living.Where(p => !p.Baby).ToList(); int all = app.Population;
-        app.Begin(pool.Take(2).ToList(), QuestDef.All[0]); app.Begin(pool.Skip(2).Take(1).ToList(), QuestDef.All[3]); app.Begin(pool.Skip(3).Take(3).ToList(), QuestDef.All[0]);
+        var gang = app.Found("Testbande"); app.Join2(pool[0], gang); app.Join2(pool[7], gang); pool[7].Defuse = 3; pool[7].Life = 60; app.Seed(FoodDef.All[0], Taskbar.Free.Left + 500, 50); Bag.Bombs["ice"] = 4; app.advs.ForEach(a => a.Own = false);
+        app.Begin(pool.Take(2).ToList(), QuestDef.All[0], true); app.Switch(app.advs[0]); app.Begin(pool.Skip(2).Take(1).ToList(), QuestDef.All[3]); app.Begin(pool.Skip(3).Take(3).ToList(), QuestDef.All[0]);
         Check("Drei Abenteuer laufen, kein Tier verloren", app.advs.Count == 3 && app.Population == all);
         app.Run(1); Check("Alle drei kommen voran", app.advs.All(a => a.T > .5));
         app.SwitchNext(); Check("Weiterschalten 3 -> Haus", app.view == null); app.SwitchNext(); Check("Haus -> 1", app.view == app.advs[0]); app.SwitchNext(); Check("1 -> 2", app.view == app.advs[1]); app.Switch(null);
@@ -512,8 +606,10 @@ partial class App
         dropSave(app); var b2 = new App(); b2.timer.Stop();
         Check("Laden: Abenteuer und Gruppen wie vorher", b2.advs.Select(a => a.Quest.Id + ":" + string.Join(",", a.Party.Select(p => p.Name))).SequenceEqual(names));
         Check("Laden: gleich viele Tiere", b2.Population == all && b2.pets.Count == homeCount);
+        var g7 = b2.pets.Find(p => p.Name == pool[7].Name); Check("Laden: Gang, Entschärfen, Leben, Bomben, Pflanze, eigenes Abenteuer", b2.gangs.Count == 1 && b2.gangs[0].Name == "Testbande" && b2.Members(b2.gangs[0]).Count() == 2 && g7.Defuse == 3 && g7.Band == b2.gangs[0].Color && g7.Life >= 60 && Bag.Bombs["ice"] == 4 && b2.plants.Count == 1 && b2.plants[0].Food.Id == "carrot" && b2.advs[0].Own && !b2.advs[1].Own);
+        Check("Laden: neue Einstellungen", b2.warMode == 2 && b2.warMinutes == 30 && !b2.gangAuto && !b2.roam && !b2.grow && BombDef.Picked.SetEquals(new[] { "ice", "stink" })); app.warMode = 1; app.warMinutes = 0;
         Check("Laden: Einstellungen", b2.dropMinutes == 45 && b2.breedMax == 13 && b2.dropLoad == 2 && BarButtons.Side == 1 && !BarButtons.Dice && Cryo.Start == 4 && !Cryo.Auto);
-        b2.tray.Dispose(); foreach (var p in b2.pets) p.Win.Dispose();
+        b2.tray.Dispose(); foreach (var p in b2.pets) p.Win.Dispose(); foreach (var q in b2.plants) q.Win.Dispose();
 
         // Ein Abenteuer zu Ende bringen: 20 Minuten nachholen
         BarButtons.Side = 0; BarButtons.Dice = true;
@@ -522,6 +618,107 @@ partial class App
         foreach (var a in app.advs.ToList()) app.EndAdventure(a, false); Check("Alle wieder zu Hause", app.pets.Count(p => p.Alive) == all);
 
         app.tray.Dispose();
+    }
+
+    // Alles aus 1.5.0: Entschaerfen, Bombenarten, Gangs, Gefechte, eigene Abenteuer, Pflanzen. In Schritten statt in Echtzeit
+    public static int Part;                    // 0 = kurz im Gesamttest, 1 Entschaerfen und Bomben, 2 Gefechte, 3 der Rest
+    static void TestNew(App app, int s, string dir)
+    {
+        if (Part == 0) return;
+        Action clear = () => { foreach (var k in app.crates.ToList()) { app.crates.Remove(k); k.Win.Dispose(); } };
+        Action tick = () => { app.visible = true; app.StepAirdrop(.03, s, true); app.StepWar(.03, s, true); app.StepPlants(.03, s); foreach (var p in app.pets.ToList()) app.StepPet(p, .03, s); };
+        while (app.Living.Count(p => !p.Baby) < 8) app.AddRandom(1);
+        double mid = (Taskbar.Walk.Left + Taskbar.Walk.Right) / 2.0; Action rest = () => { foreach (var p in app.Living) { p.Food = p.Joy = 90; p.Life = 100; p.Ice = p.Air = p.VX = p.VY = 0; p.Home = p.GoingHome = 0; p.Prey = null; p.Do(Act.Idle, 1); } };
+
+        // Entschaerfen: Quote je Stufe, ohne Faehigkeit nie
+        if (Part == 1) foreach (int skill in new[] { 0, 1, 3, 5 })
+        {
+            int ok = 0, tries = 0, n = 150; var hero = app.Living.First(p => !p.Baby); foreach (var p in app.pets) p.Defuse = 0; hero.Defuse = skill;
+            for (int i = 0; i < n; i++)
+            {
+                clear(); rest(); hero.X = mid - 100 * s; var c = new Crate { Kind = '!', Def = BombDef.All[1], X = mid, H = 40 * s }; app.crates.Add(c); bool ran = false;
+                for (int k = 0; k < 500 && app.crates.Contains(c) && !c.Opened; k++) { tick(); ran |= c.Finder == hero; }
+                if (ran) tries++; if (c.Opened) ok++;
+            }
+            int want = BombDef.All[1].Chance(skill); Check("Entschärfen Stufe " + skill + " bei Dynamit: " + tries + " Versuche, " + ok + " von " + n + " geschafft (soll " + want + " %)", skill == 0 ? ok == 0 && tries == 0 : tries == n && Math.Abs(ok * 100.0 / n - want) < 13);
+        }
+        foreach (var p in app.pets) p.Defuse = 0;
+        // Jede Bombenart: Wirkung auf ein Tier direkt daneben
+        if (Part == 1) foreach (var d in BombDef.All)
+        {
+            clear(); rest(); var v = app.Living.First(p => !p.Baby); v.X = mid; app.Blast(mid + 8 * s, d, null, s); double top = 0, hurt = 100; bool ice = v.Ice > 0;
+            double joy = v.Joy; for (int k = 0; k < 120; k++) { tick(); top = Math.Max(top, v.Air); hurt = Math.Min(hurt, v.Life); }
+            Check(d.Title + ": Leben " + (int)hurt + ", Freude " + (int)joy + ", Flughöhe " + (int)top + (ice ? ", eingefroren" : ""), v.Alive && (d.Fx == 'k' ? joy == 100 && hurt == 100 : joy < 90 && hurt < 100) && ice == (d.Fx == 'i') && (top > 0) == (d.Fx == ' ' || d.Fx == 's') && app.shots.Count == 0);
+        }
+        if (Part == 1) { app.warMode = 0; rest(); var w0 = app.Living.First(p => !p.Baby); w0.X = mid; app.Blast(mid + 5, BombDef.All[1], null, s); Check("Frieden: Bomben verletzen niemanden", w0.Life == 100 && !app.StartWar(true)); app.warMode = 1; return; }
+        if (Part == 2) {
+        // Gefechte: lose Teams, Gang gegen Einzelne, Gang gegen Gang
+        int done = 0, draws = 0, kills = 0, revived = 0, wrong = 0; double secs = 0; var people = app.Population;
+        int Runs = 6; var clock = System.Diagnostics.Stopwatch.StartNew(); for (int run = 0; run < Runs; run++)
+        {
+            File.AppendAllText(Path.Combine(dir, "lauf.txt"), run + " bei " + clock.Elapsed.TotalSeconds.ToString("0.0") + " s\r\n");
+            clear(); foreach (var p in app.pets.ToList()) { if (!p.Alive && p.Back > 0) { p.Back = .01; revived++; } } tick(); rest(); foreach (var g in app.gangs.ToList()) app.Dissolve(g);
+            var grown = app.Living.Where(p => !p.Baby).ToList(); foreach (var p in grown) { p.Level = 1 + run % 3 * 4; p.Gear[3] = run % 2 == 0 ? null : GearDef.All.Where(g => g.Slot == 3).ElementAt(app.rnd.Next(17)).Id; }
+            if (run % 3 > 0) { var g = app.Found(); foreach (var p in grown.Take(3)) app.Join2(p, g); }
+            if (run % 3 > 1) { var g = app.Found(); foreach (var p in grown.Skip(3).Take(3)) app.Join2(p, g); }
+            Bag.Bombs["ice"] = 5; Bag.Bombs["cluster"] = 5;
+            if (!app.StartWar(true)) { report.Add("FEHLER  Gefecht startet nicht"); break; }
+            var both = app.war.Team.SelectMany(t => t).ToList(); if (app.war.Team.Any(t => t.Select(p => p.Gang).Distinct().Count() > 1)) wrong++;
+            int k = 0; for (; k < 6000 && app.war != null; k++)
+            {
+                tick(); if (k % 10 == 0) app.DrawWar(s, true, k % 60 == 0); if (both.Any(p => p.Alive && (p.X < Taskbar.Walk.Left || p.X > Taskbar.Walk.Right || p.Life > 100))) wrong++;
+            }
+            if (app.war == null) done++; secs += k * .03; int gone = both.Count(p => !p.Alive); kills += gone; if (gone == 0 || both.All(p => p.Alive) || app.crates.Any(c => c.Text != null && c.Text.StartsWith("Unent"))) draws++;
+            if (both.Any(p => p.Side != 0) || app.shots.Count > 0) wrong++;
+        }
+        Check("Gefechte: " + done + " von " + Runs + " beendet, " + draws + " unentschieden, " + kills + " ausgeschaltet, im Schnitt " + (int)(secs / Runs) + " s, Regelverstöße " + wrong, done == Runs && draws <= 2 && kills >= Runs && wrong == 0);
+        Check("Ausgeschaltete zählen weiter mit (" + app.Population + " von " + people + ")", app.Population == people);
+        var lost = app.pets.Find(p => !p.Alive && p.Back > 0); if (lost != null) { lost.Back = 1; for (int k = 0; k < 40; k++) tick(); Check("Steht nach der Zeit wieder auf", lost.Alive && lost.Life > 90); }
+        foreach (var p in app.pets.Where(p => !p.Alive && p.Back > 0).ToList()) app.Revive(p); rest();
+        // Mittendrin eingreifen: ins Haus, entfernen, Kryoschlaf
+        foreach (var g in app.gangs.ToList()) app.Dissolve(g); app.StartWar(true); var some = app.war.Team[0][0]; app.Enter(some, true); app.Remove(app.war.Team[1][0]); tick(); Check("Aus dem Gefecht geholt und entfernt", some.Side == 0 && (app.war == null || !app.war.Team[0].Contains(some))); app.EndWar(-1, true);
+        app.Leave(some); rest(); app.StartWar(true); Cryo.Manual = true; app.StepCryo(); Check("Kryoschlaf beendet das Gefecht", app.war == null && app.Living.All(p => p.Side == 0)); Cryo.Manual = false; app.StepCryo();
+        // endgueltig
+        app.warMode = 2; rest(); var x1 = app.Living.First(p => !p.Baby); var y1 = app.Living.Last(p => !p.Baby); x1.Side = 1; y1.Side = 2; y1.Life = 1; int before = app.Population; app.Hurt(y1, 50, x1); x1.Side = 0; Check("Endgültig: Grabstein (" + y1.Dead + ")", !y1.Alive && y1.Back == 0 && app.Population == before - 1); app.Remove(y1); app.warMode = 1;
+
+        clear(); return; }
+        // Gangs von selbst
+        while (app.Living.Count(p => !p.Baby) < 10) app.AddRandom(1);
+        app.gangAuto = true; var pool = app.Living.Where(p => !p.Baby).ToList(); for (int i = 0; i < 600; i++) { var a = pool[app.rnd.Next(pool.Count)]; var b = pool[app.rnd.Next(pool.Count)]; if (a != b) app.TryGang(a, b); }
+        Check("Gangs von selbst: " + string.Join(", ", app.gangs.Select(g => g.Name + " " + app.Members(g).Count())), app.gangs.Count >= 2 && app.gangs.Count <= MaxGangs && app.gangs.All(g => app.Members(g).Count() >= 2 && app.Members(g).Count() <= GangSize) && app.gangs.Select(g => g.Color).Distinct().Count() == app.gangs.Count);
+        app.gangAuto = false; foreach (var g in app.gangs.ToList()) app.Dissolve(g); Check("Aufgelöst: keine Halstücher mehr", app.pets.All(p => p.Gang == 0 && p.Band == ' '));
+
+        // Selbst losziehen
+        rest(); int own = 0; for (int i = 0; i < 5; i++) if (app.StartOwn()) own++; Check("Eigene Abenteuer: " + string.Join("; ", app.advs.Select(a => a.Quest.Title + " mit " + a.Party.Count)) + ", zu Hause bleiben " + app.Living.Count(), own >= 1 && own <= MaxOwn && app.Living.Count() >= 2 && app.view == null && app.advs.All(a => a.Own));
+        app.manual = true; app.StepAdventures(); Check("Eigene Abenteuer kämpfen allein", app.advs.All(a => !a.Ask)); app.manual = false; foreach (var a in app.advs.ToList()) app.EndAdventure(a, false);
+        // Bombenschule bringt die Faehigkeit bei, jedes neue Abenteuer laesst sich beenden
+        int all = 0; string missing = "";
+        foreach (var q in QuestDef.All.Where(q => q.Minutes > 0))
+        {
+            var a = new Adventure { Quest = q, Seed = 7, Quiet = true }; for (int i = 0; i < 3; i++) { var p = new Pet { Kind = Species.All[i], Name = "T" + i, Level = q.MinLevel + 2 }; p.Hp = Adventure.MaxHp(p); a.Party.Add(p); }
+            int bombs = Bag.Bombs.Values.Sum(); var lands = new HashSet<int>(); for (int k = 0; k < 4 * 3600 * 8 && !a.Done; k++) { a.Step(.25); lands.Add(Adventure.BiomeAt(a.Seed, a.X, q.Lands)); }
+            if (a.Done && (q.Prize == 'd') == a.Party.All(p => p.Defuse == 1) && (q.Prize != 'b' || Bag.Bombs.Values.Sum() == bombs + 5) && (q.Lands == null || lands.IsSubsetOf(q.Lands))) all++; else missing += " " + q.Id;
+        }
+        Check("Abenteuer mit Ende: " + all + " von " + QuestDef.All.Count(q => q.Minutes > 0) + " geschafft, Belohnung und Landschaft stimmen" + missing, missing == "");
+        AdvForms.Preview = f => { f.Show(); Application.DoEvents(); using (var b = new Bitmap(f.Width, f.Height)) { f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height)); b.Save(Path.Combine(dir, "choose.png")); } f.Hide(); };
+        { List<Pet> t; QuestDef q; bool m = false; AdvForms.Choose(app.Living.Where(p => !p.Baby).ToList(), ref m, out t, out q); AdvForms.Preview = null; }
+
+        // Pflanzen
+        clear(); rest(); foreach (var i in app.items.ToList()) app.Drop(i); foreach (var q in app.plants.ToList()) app.Uproot(q); var h = app.Living.First(p => !p.Baby);
+        var veg = app.Sprout(s); Check("Pflanze sprießt auf der freien Fläche", veg != null && veg.Stage == 0); veg.Age = 89; for (int k = 0; k < 60; k++) tick(); Check("Reif, satte Tiere lassen sie stehen", veg.Stage == 3 && app.plants.Contains(veg));
+        h.Food = 40; for (int k = 0; k < 3000 && h.Food < 60; k++) { foreach (var p in app.Living) if (p != h) p.Food = 90; tick(); } Check("Hungriges Tier frisst sie: satt " + (int)h.Food, h.Food > 60 && !app.plants.Contains(veg));
+        veg = app.Sprout(s, "berry"); veg.Age = 95; int had = Bag.Count(Bag.Foods, "berry"); app.Harvest(veg); Check("Klick erntet", Bag.Count(Bag.Foods, "berry") == had + 1 && app.plants.Count == 0);
+        for (int i = 0; i < 20; i++) app.Sprout(s); Check("Höchstens " + MaxPlants + " Pflanzen: " + app.plants.Count, app.plants.Count >= 3 && app.plants.Count <= MaxPlants); foreach (var q in app.plants.ToList()) app.Uproot(q);
+
+        // Echtes Bild von einem Gefecht
+        rest(); clear(); if (app.bar)
+        {
+            var list = app.Living.Where(p => !p.Baby).Take(6).ToList(); var ga = app.Found("Krallenbande"); var gb = app.Found("Pfotenmafia"); for (int i = 0; i < 6; i++) { app.Join2(list[i], i < 3 ? ga : gb); list[i].X = Taskbar.Free.Left + (150 + i * 45) * s; list[i].Gear[3] = i % 2 == 0 ? "rifle" : null; }
+            app.Sprout(s, "pumpkin").Age = 95; app.warMode = 1; if (app.StartWar(true)) for (int i = 0; i < 4; i++) { app.Run(i == 0 ? 1 : 1.7); var r = Taskbar.Bounds; using (var b = new Bitmap(1500, r.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Taskbar.Free.Left, r.Top, 0, 0, b.Size); b.Save(Path.Combine(dir, "war" + i + ".png")); } }
+            app.EndWar(-1, true); foreach (var p in app.pets.Where(p => !p.Alive && p.Back > 0).ToList()) app.Revive(p); foreach (var q in app.plants.ToList()) app.Uproot(q); foreach (var g in app.gangs.ToList()) app.Dissolve(g); foreach (var p in app.pets) p.Gear[3] = null;
+        }
+        else report.Add("UEBERSPRUNGEN Bild vom Gefecht: Leiste nicht zu sehen");
+        clear(); rest(); Bag.Bombs.Clear();
     }
 
     // Alter Spielstand (Version 1.2) liegt schon in dir/save-old: laden, laufen lassen, freie Flaeche der Leiste abbilden
@@ -605,7 +802,7 @@ partial class App
         app.menuFor = app.pets[0]; app.Build(app.pets[0]); app.menu.Show(300, 60); app.Shot(app.menu, Path.Combine(dir, "pet.png")); app.menu.Close();
         app.menu.Close(); app.tray.Dispose(); File.WriteAllLines(Path.Combine(dir, "speed.txt"), report);
     }
-    static void dropSave(App a) { a.dropMinutes = 45; a.dropLoad = 2; a.breedMax = 13; BarButtons.Side = 1; BarButtons.Dice = false; Cryo.Start = 4; a.Save(); a.dropMinutes = 1; a.dropLoad = 0; a.breedMax = 20; BarButtons.Side = 0; BarButtons.Dice = true; Cryo.Start = 2; Bag.Foods.Clear(); }
+    static void dropSave(App a) { a.warMode = 2; a.warMinutes = 30; BombDef.Picked.Clear(); BombDef.Picked.Add("ice"); BombDef.Picked.Add("stink"); Bag.Bombs["ice"] = 4; a.dropMinutes = 45; a.dropLoad = 2; a.breedMax = 13; BarButtons.Side = 1; BarButtons.Dice = false; Cryo.Start = 4; a.Save(); a.dropMinutes = 1; a.dropLoad = 0; a.breedMax = 20; BarButtons.Side = 0; BarButtons.Dice = true; Cryo.Start = 2; Bag.Foods.Clear(); }
     static void Shot2(App app, string dir, string name)
     {
         app.Shot(app.menu, Path.Combine(dir, name + ".png")); int i = 0;
@@ -624,7 +821,7 @@ partial class App
     public static void TestLeak(string dir)
     {
         Dir = Path.Combine(dir, "save-leak"); Sounds.Mode = 0;
-        var app = new App(); app.timer.Stop(); Cryo.Auto = false; Cryo.Manual = false; Sounds.Mode = 0; app.dropMinutes = 0;
+        var app = new App(); app.timer.Stop(); Cryo.Auto = false; Cryo.Manual = false; Sounds.Mode = 0; app.dropMinutes = 0; app.warMinutes = 0; app.roam = app.grow = false;
         var me = System.Diagnostics.Process.GetCurrentProcess();
         Action<string, int, Action> part = (name, n, go) =>
         {
@@ -640,7 +837,9 @@ partial class App
         app.Run(3); report.Add("Tiere " + app.Population + ", Leiste sichtbar " + app.visible + ", frei " + Taskbar.Free);
         part("Zu Hause", 300, step);
         part("Airdrop", 4, () => { app.Launch(app.Scale()); for (int i = 0; i < 40; i++) step(); foreach (var c in app.crates.ToList()) { c.H = 0; c.Landed = 1; app.Open(c, null); c.Age = 7; } if (app.plane != null) { app.plane.Dispose(); app.plane = null; } step(); });
-        part("Bomben", 6, () => { var c = new Crate { Kind = '!', X = Taskbar.Walk.Left + 900, Landed = 3.8 }; app.crates.Add(c); for (int i = 0; i < 25; i++) step(); c.Age = 7; step(); });
+        part("Bomben", 6, () => { var c = new Crate { Kind = '!', X = Taskbar.Walk.Left + 900, Landed = 5.8, Def = BombDef.All[app.tick % 6] }; app.crates.Add(c); for (int i = 0; i < 25; i++) step(); foreach (var k in app.crates) k.Age = 7; step(); });
+        part("Pflanzen", 20, () => { var q = app.Seed(FoodDef.All[0], Taskbar.Walk.Left + 900, 89.9); for (int i = 0; i < 4; i++) step(); if (app.plants.Contains(q)) app.Uproot(q); step(); });
+        part("Gefecht", 6, () => { foreach (var p in app.pets) { p.Back = 0; app.Revive(p); p.Food = 90; p.Do(Act.Idle, 1); } app.StartWar(true); for (int i = 0; i < 120; i++) step(); app.EndWar(-1, true); foreach (var k in app.crates) k.Age = 7; step(); });
         part("Ball", 20, () => { app.Throw(); step(); foreach (var i in app.items.ToList()) app.Drop(i); step(); });
         part("Tier dazu und weg", 20, () => { var p = app.NewPet(Species.All[0]); step(); app.Remove(p); });
         part("Hauptmenü", 40, () => { app.Build(null); app.menu.Show(300, 60); Application.DoEvents(); app.menu.Close(); });

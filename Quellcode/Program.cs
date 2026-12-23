@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("TaskbarPals")]
 [assembly: AssemblyProduct("TaskbarPals")]
-[assembly: AssemblyVersion("1.4.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
+[assembly: AssemblyVersion("1.5.0.0")]     // bei jedem GitHub-Release erhoehen, Tag dann z. B. v1.1.0
 
 enum Act { Idle, Walk, Run, Sit, Sleep, Eat, Happy }
 
@@ -46,11 +46,15 @@ class Pet
     public string[] Gear = new string[4];     // Kopf, Gesicht, Hals, Waffe
     public string GearKey { get { return string.Join("|", Gear); } }
     public int Home, GoingHome;                // 0 draussen, 1 im Haus aus eigenem Antrieb, 2 vom Spieler hineingesetzt (bleibt)
+    public int Defuse, Gang; public char Band = ' ';              // Bomben entschaerfen (0 = kann es nicht, bis 5); Nummer und Farbe der Gang
+    public double Life = 100, Back, Ice, Air, VX, VY;             // Gefecht: Leben, Sekunden bis zur Rueckkehr, eingefroren, Hoehe und Schwung nach einem Treffer
+    public int Side; public Pet Strike;                           // Seite im laufenden Gefecht (0 = nicht dabei), Ziel im Nahkampf
+    public string[] Shown { get { if (Band == ' ' || Gear[2] != null) return Gear; var g = (string[])Gear.Clone(); g[2] = "band:" + Band; return g; } }      // Halstuch der Gang, wenn der Hals frei ist
     public double HomeLeft;                    // so lange bleibt es noch, wenn es selbst hineingegangen ist
 
     public void Do(Act a, double seconds) { Act = a; Left = seconds; Clock = 0; }
     public void Show(char e, double seconds) { Emote = e; EmoteLeft = seconds; }
-    public string Mood { get { return Cryo.On ? "im Kryoschlaf" : (Home > 0 ? "im Haus, " : "") + (Food < 25 ? "hungrig" : Act == Act.Sleep ? "schläft" : Joy < 25 ? "gelangweilt" : Joy > 75 ? "glücklich" : "zufrieden"); } }
+    public string Mood { get { return Cryo.On ? "im Kryoschlaf" : Side > 0 ? "im Gefecht" : (Home > 0 ? "im Haus, " : "") + (Food < 25 ? "hungrig" : Act == Act.Sleep ? "schläft" : Joy < 25 ? "gelangweilt" : Joy > 75 ? "glücklich" : "zufrieden"); } }
 }
 
 class Item
@@ -76,7 +80,7 @@ partial class App : ApplicationContext
     const int MaxPets = 20, MaxQuests = 9;
     int breedMax = 20;                         // Nachwuchs nur bis zu dieser Zahl, von Hand geht es bis MaxPets
     int BreedLimit { get { return Math.Min(MaxPets, breedMax); } }
-    int Population { get { return Living.Count() + advs.Sum(a => a.Party.Count); } }
+    int Population { get { return pets.Count(p => p.Alive || p.Back > 0) + advs.Sum(a => a.Party.Count); } }      // voruebergehend Ausgeschaltete zaehlen mit
     bool cannibal, breed = true; double huntIn = 30, birthIn = 90;
     bool manual, choosing, frozen;             // manual: Kaempfe selbst steuern, choosing: Auswahlfenster ist offen
     IEnumerable<Pet> Living { get { return pets.Where(p => p.Alive); } }
@@ -153,7 +157,7 @@ partial class App : ApplicationContext
             foreach (var i in items.ToList()) StepItem(i, dt, s);
             if (!Cryo.On) { huntIn -= dt; birthIn -= dt; }
             foreach (var p in pets.ToList()) StepPet(p, dt, s);
-            StepAirdrop(dt, s, home);
+            StepAirdrop(dt, s, home); StepWar(dt, s, home); StepPlants(dt, s); StepRoam(dt);
             if (!Cryo.On) Meet(s);
             if (home)
             {
@@ -176,7 +180,8 @@ partial class App : ApplicationContext
             if (tick == 6 || Native.AnyBelow(Native.FindWindow("Shell_TrayWnd", null), new HashSet<IntPtr>(mine))) Native.RaiseAll(mine);
             if (advs.Count > 0) AdvView.DrawSign(Scale(), true, alert);
         }
-        DrawAirdrop(Scale(), home, raise);
+        DrawAirdrop(Scale(), home, raise); DrawWar(Scale(), home, raise);
+        if (!home) DrawPlants(Scale(), false, IntPtr.Zero, false);
         if (home)
         {
             // Haus und Landschaft liegen direkt unter dem untersten sichtbaren Tier. Ein Tier im Haus ist versteckt:
@@ -185,6 +190,7 @@ partial class App : ApplicationContext
             var lowest = anchor != null ? anchor.Win.Handle : items.Count > 0 ? items[0].Win.Handle : IntPtr.Zero;
             Scene.Draw(dt, Scale(), lowest, raise);
             Farm.Draw(Scale(), Inside, Population, dt, lowest, raise);       // vor der Landschaft, hinter den Tieren
+            DrawPlants(Scale(), true, lowest, raise);
         }
         BarButtons.Draw(bar, raise);         // auch bei versteckten Tieren da, sonst kaeme man nicht mehr ans Menue
         if (raise && menu.Visible) OnTop(menu);      // das Menue selbst bleibt ueber allem
@@ -198,6 +204,7 @@ partial class App : ApplicationContext
         frozen = Cryo.On;
         if (frozen)
         {
+            EndWar(-1, true);
             foreach (var p in pets) { p.Prey = null; p.Emote = ' '; }
             tray.ShowBalloonTip(6000, "Kryoschlaf", "Die Tiere schlafen eingefroren, " + Cryo.Until + ".", ToolTipIcon.Info);
         }
@@ -234,21 +241,23 @@ partial class App : ApplicationContext
         if (team.Count > 0) Begin(team, quest);
     }
 
-    void Begin(List<Pet> team, QuestDef quest)
+    void Begin(List<Pet> team, QuestDef quest, bool own = false)      // own: die Tiere wollten selbst los
     {
-        var a = new Adventure { Quest = quest, Seed = rnd.Next(1, 1000000) };
+        var a = new Adventure { Quest = quest, Seed = rnd.Next(1, 1000000), Own = own };
         foreach (var p in team) SendAway(p, a);
         foreach (var p in team) p.Hp = Adventure.MaxHp(p);
         advs.Add(a);
-        a.Say("Aufbruch: " + quest.Title + " mit " + string.Join(", ", team.Select(p => p.Name)));
-        Switch(a); Save();
+        a.Say((own ? "Auf eigene Faust: " : "Aufbruch: ") + quest.Title + " mit " + string.Join(", ", team.Select(p => p.Name)));
+        if (own) tray.ShowBalloonTip(6000, "Auf eigene Faust!", string.Join(", ", team.Select(p => p.Name)) + (team.Count == 1 ? " zieht" : " ziehen") + " los: " + quest.Title, ToolTipIcon.Info);
+        else Switch(a);
+        Save();
     }
 
     void SendAway(Pet p, Adventure a)
     {
         if (p.Meal != null) { Drop(p.Meal); p.Meal = null; }
         p.Prey = null; p.Dragging = false; foreach (var q in pets) if (q.Prey == p) q.Prey = null;
-        p.Home = p.GoingHome = 0;
+        p.Home = p.GoingHome = 0; Retire(p); p.Ice = p.Air = p.VX = p.VY = 0;
         pets.Remove(p); p.Win.SetShown(false); p.Emote = ' '; a.Party.Add(p);
     }
 
@@ -268,7 +277,7 @@ partial class App : ApplicationContext
             if (el > 120) { longer = true; a.Ups = a.Finds = a.Wins = 0; }
             a.Quiet = a.Rush || a != view || !visible;
             a.Sound = id => { if (!a.Quiet && (Sounds.Mode == 2 || manual && Sounds.Mode == 1)) Sounds.Play(id); };
-            a.Ask = manual && !a.Rush;
+            a.Ask = manual && !a.Rush && !a.Own;
         }
         // Reihum in kleinen Schritten, damit das Tagebuch auch beim Nachholen in der richtigen Reihenfolge bleibt
         for (bool more = true; more;)
@@ -298,7 +307,7 @@ partial class App : ApplicationContext
         tick = 5;
         foreach (var p in a.Party)
         {
-            p.Food = Math.Max(p.Food, 70); p.Joy = 100; p.Starve = 0; p.Cool = 5; p.HitT = p.LungeT = 0;
+            p.Food = Math.Max(p.Food, 70); p.Joy = 100; p.Starve = 0; p.Cool = 5; p.HitT = p.LungeT = 0; p.Life = 100;
             p.X = Taskbar.Walk.Right - (30 + 20 * a.Party.IndexOf(p)) * Scale();
             p.Do(Act.Happy, 2); p.Show('h', 3); p.Dir = -1; pets.Add(p);
         }
@@ -321,7 +330,6 @@ partial class App : ApplicationContext
             if (p.Starve > StarveTime && p.Meal == null) { Die(p, "verhungert"); Sounds.Play("death"); return; }
         }
         p.Joy = Math.Max(0, p.Joy - dt * 100 / (7 * 3600));
-        p.Joy = Math.Max(0, p.Joy - dt * 100 / (7 * 3600));
         p.Clock += dt; p.Left -= dt; p.Cool -= dt; p.BreedCool -= dt;
         if (p.Baby && (p.Age += dt) >= Pet.GrowTime) { p.Show('n', 4); p.Do(Act.Happy, 2); Save(); }
         if ((p.EmoteLeft -= dt) < 0) p.Emote = ' ';
@@ -334,7 +342,10 @@ partial class App : ApplicationContext
             return;
         }
         double min = Taskbar.Walk.Left + 11 * s, max = Taskbar.Walk.Right - 11 * s;
-        if (p.Dragging) { p.X = Math.Max(min, Math.Min(max, p.X)); return; }
+        if (p.Dragging) { p.X = Math.Max(min, Math.Min(max, p.X)); p.Air = p.VX = p.VY = 0; return; }
+        if (p.Air > 0 || p.VY > 0) { StepAir(p, dt, s, min, max); return; }
+        if (p.Ice > 0) { if ((p.Ice -= dt) <= 0) p.Do(Act.Idle, 1); return; }
+        if (p.Side > 0) { StepFighter(p, dt, s, min, max); return; }
 
         // Heimweg zuerst, dann Jagd, dann Futter und Ball
         var hunter = pets.Find(q => q.Prey == p);
@@ -354,12 +365,23 @@ partial class App : ApplicationContext
         }
         else if (p.Act != Act.Eat && p.Act != Act.Sleep)
         {
-            var ball = items.Find(i => i.Ball); var box = crates.Find(c => c.Finder == p);
-            if (box != null)
+            var ball = items.Find(i => i.Ball); var box = crates.Find(c => c.Finder == p); var veg = plants.Find(q => q.Eater == p);
+            if (box != null && box.Bomb)
+            {
+                double gap = box.X - p.X;
+                if (Math.Abs(gap) > 11 * s) { Go(p, Math.Sign(gap), true); p.Left = 1; p.Speed = 70; }
+                else { p.Dir = gap < 0 ? -1 : 1; if (box.H <= 0 && box.Work == 0) box.Work = .01; if (p.Act != Act.Sit) p.Do(Act.Sit, 3); }
+            }
+            else if (box != null)
             {
                 double gap = box.X - p.X;
                 if (Math.Abs(gap) > 10 * s) { Go(p, Math.Sign(gap), true); p.Left = 1; }
                 else { p.Dir = gap < 0 ? -1 : 1; Open(box, p); }
+            }
+            else if (veg != null && ball == null)
+            {
+                double gap = veg.X - p.X;
+                if (Math.Abs(gap) > 10 * s) { Go(p, Math.Sign(gap), p.Food < 25); p.Left = 1; } else { p.Dir = gap < 0 ? -1 : 1; Pluck(veg, p); }
             }
             else if (ball != null)
             {
@@ -396,10 +418,10 @@ partial class App : ApplicationContext
         if (p.Meal != null) { Drop(p.Meal); p.Meal = null; }
         p.Prey = null; foreach (var q in pets) if (q.Prey == p) q.Prey = null;
         if (p.Home > 0) { p.Home = 0; if (Farm.Shown) p.X = Farm.DoorX; }
-        p.GoingHome = 0;
+        p.GoingHome = 0; Retire(p); p.Air = p.VX = p.VY = p.Ice = 0;
         p.Dead = cause + " am " + DateTime.Now.ToString("dd.MM.yyyy");
         p.Dragging = false; p.Do(Act.Idle, 1); p.Show('g', 6);
-        var graves = pets.Where(q => !q.Alive).ToList();
+        var graves = pets.Where(q => !q.Alive && q.Back <= 0).ToList();
         if (graves.Count > 12) { var old = graves.First(q => q != p); pets.Remove(old); old.Win.Dispose(); }
         Save();
     }
@@ -408,7 +430,7 @@ partial class App : ApplicationContext
     bool StartHunt(Pet p)
     {
         if (!cannibal || huntIn > (p.Food < 50 ? 0 : -240) && !firstHunt || huntIn > 0 || items.Count > 0 || pets.Exists(q => q.Prey != null)) return false;
-        var prey = Living.Where(q => q != p && !q.Dragging && q.Home == 0).OrderBy(q => Math.Abs(q.X - p.X)).FirstOrDefault();
+        var prey = Living.Where(q => q != p && !q.Dragging && q.Home == 0 && q.Side == 0 && (q.Gang == 0 || q.Gang != p.Gang)).OrderBy(q => Math.Abs(q.X - p.X)).FirstOrDefault();
         if (prey == null) return false;
         firstHunt = false; huntIn = 60; p.Prey = prey; p.HuntLeft = 40; Sounds.Play(p.Kind.Id);
         return true;
@@ -418,7 +440,7 @@ partial class App : ApplicationContext
     void Hunt(Pet p, double dt, int s)
     {
         var prey = p.Prey; double gap = prey.X - p.X;
-        if (!cannibal || prey.Dragging || prey.Home > 0 || (p.HuntLeft -= dt) < 0) { p.Prey = null; p.Do(Act.Idle, 2); return; }
+        if (!cannibal || !prey.Alive || prey.Dragging || prey.Home > 0 || prey.Side > 0 || (p.HuntLeft -= dt) < 0) { p.Prey = null; p.Do(Act.Idle, 2); return; }
         if (Math.Abs(gap) > 9 * s) { Go(p, Math.Sign(gap), true); p.Left = 1; p.Speed = 70; return; }
         p.Prey = null;
         if (rnd.Next(100) < 65)
@@ -465,7 +487,7 @@ partial class App : ApplicationContext
         else p.Do(Act.Sleep, 20 + rnd.NextDouble() * 40);
     }
 
-    static bool CanMeet(Pet p) { return p.Alive && p.Home == 0 && p.GoingHome == 0 && p.Prey == null && p.Cool <= 0 && !p.Dragging && (p.Act == Act.Walk || p.Act == Act.Idle || p.Act == Act.Sit); }
+    static bool CanMeet(Pet p) { return p.Alive && p.Home == 0 && p.GoingHome == 0 && p.Prey == null && p.Cool <= 0 && !p.Dragging && p.Side == 0 && p.Ice <= 0 && p.Air <= 0 && (p.Act == Act.Walk || p.Act == Act.Idle || p.Act == Act.Sit); }
 
     void Meet(int s)
     {
@@ -481,7 +503,7 @@ partial class App : ApplicationContext
                 a.Dir = gap > 0 ? 1 : -1; b.Dir = -a.Dir;
                 a.Do(Act.Happy, 2.5); b.Do(Act.Happy, 2.5);
                 char e = "hn!"[rnd.Next(3)]; a.Show(e, 2.5); b.Show(e, 2.5); Sounds.Ambient(a.Kind.Id);
-                a.Joy = Math.Min(100, a.Joy + 4); b.Joy = Math.Min(100, b.Joy + 4);
+                a.Joy = Math.Min(100, a.Joy + 4); b.Joy = Math.Min(100, b.Joy + 4); TryGang(a, b);
                 if (TryBirth(a, b)) return;
             }
     }
@@ -537,7 +559,7 @@ partial class App : ApplicationContext
         bool squash = !moving && (p.Act == Act.Eat ? (int)(p.Clock * 5) % 2 == 1 : p.Clock % 2 > 1);
         int lift = 0;
         var kind = p.Look;
-        if (Cryo.On && p.Alive) { DrawFrozen(p, s, h, rows); return; }
+        if ((Cryo.On || p.Ice > 0) && p.Alive) { DrawFrozen(p, s, h, rows); return; }
         bool air = p.Alive && !lying && !p.Dragging && p.Act != Act.Eat && (p.Kind.Fly == 2 || p.Kind.Fly == 1 && p.Act == Act.Run);
         if (!p.Alive) { kind = Species.Grave; dir = 1; moving = lying = shut = squash = false; frame = (int)(p.Clock * 2) % 2; }
         else
@@ -547,10 +569,10 @@ partial class App : ApplicationContext
         else if (moving && p.Kind.Legs == 0) lift = (int)Math.Round(Math.Abs(Math.Sin(p.Clock * (p.Act == Act.Run ? 11 : 6))) * 3);
         lift = Math.Max(0, Math.Min(lift, rows - 14));
         char emote = p.Emote;
-        var gear = p.GearKey;
+        var gear = p.GearKey + p.Band;
         string key = string.Join(",", kind.Id, dir, frame, moving, lying, shut, squash, lift, emote, s, h, air, gear);
-        p.Win.Draw(key, () => Sprite(key, () => Art.ToBitmap(Art.Pet(kind, rows, dir, frame, moving, lying, shut, squash, lift, emote, air, p.Alive ? p.Gear : null), s, h)),
-            (int)p.X - Art.W * s / 2, Taskbar.Bounds.Top, true, true);
+        p.Win.Draw(key, () => Sprite(key, () => Art.ToBitmap(Art.Pet(kind, rows, dir, frame, moving, lying, shut, squash, lift, emote, air, p.Alive ? p.Shown : null), s, h)),
+            (int)p.X - Art.W * s / 2, Taskbar.Bounds.Top - (int)p.Air, true, true);
         p.Win.ClickThrough(!p.Dragging && Taskbar.OverButtons(p.X - 10 * s, p.X + 10 * s));
     }
 
@@ -566,9 +588,9 @@ partial class App : ApplicationContext
     void DrawFrozen(Pet p, int s, int h, int rows)
     {
         int glint = (int)((p.Clock + p.X) * 5) % 60; if (glint > 22) glint = -1;
-        string key = string.Join(",", "ice", p.Look.Id, p.Dir, s, h, glint, p.GearKey);
-        p.Win.Draw(key, () => Sprite(key, () => Art.ToBitmap(Art.Freeze(Art.Pet(p.Look, rows, p.Dir, 0, false, true, true, false, 1, ' ', false, p.Gear), glint), s, h)),
-            (int)p.X - Art.W * s / 2, Taskbar.Bounds.Top, true, true);
+        string key = string.Join(",", "ice", p.Look.Id, p.Dir, s, h, glint, p.GearKey, p.Band);
+        p.Win.Draw(key, () => Sprite(key, () => Art.ToBitmap(Art.Freeze(Art.Pet(p.Look, rows, p.Dir, 0, false, true, true, false, 1, ' ', false, p.Shown), glint), s, h)),
+            (int)p.X - Art.W * s / 2, Taskbar.Bounds.Top - (int)p.Air, true, true);
         p.Win.ClickThrough(!p.Dragging && Taskbar.OverButtons(p.X - 10 * s, p.X + 10 * s));
     }
 
@@ -695,7 +717,7 @@ partial class App : ApplicationContext
     {
         if (p.Meal != null) Drop(p.Meal);
         foreach (var q in pets) if (q.Prey == p) q.Prey = null;
-        pets.Remove(p); p.Win.Dispose(); Save();
+        Retire(p); pets.Remove(p); p.Win.Dispose(); CleanGangs(); Save();
     }
 
     static readonly Dictionary<string, Bitmap> portraits = new Dictionary<string, Bitmap>();
@@ -751,11 +773,14 @@ partial class App : ApplicationContext
             Directory.CreateDirectory(Dir);
             var ci = CultureInfo.InvariantCulture;
             var lines = new List<string> { "v1\t" + size + "\t" + onlyFree + "\t" + DateTime.UtcNow.Ticks + "\t" + Sounds.Mode + "\t" + Sounds.Volume + "\t" + cannibal + "\t" + breed + "\t" + Scene.Meadow + "\t" + Scene.Plants + "\t" + Scene.Clouds + "\t" + Scene.Sky + "\t" + Scene.Weather + "\t" + manual + "\t" + Farm.On + "\t" + Scene.SeasonSetting + "\t" + Farm.Style + "\t" + Updater.Repo };
-            lines[0] += "\t" + string.Join("\t", BarButtons.Side, BarButtons.Dice, dropMinutes, dropIn.ToString("0", ci), breedMax, Cryo.Auto, Cryo.Start, Cryo.Manual, Cryo.SkipUntil.Ticks, dropLoad);
+            lines[0] += "\t" + string.Join("\t", BarButtons.Side, BarButtons.Dice, dropMinutes, dropIn.ToString("0", ci), breedMax, Cryo.Auto, Cryo.Start, Cryo.Manual, Cryo.SkipUntil.Ticks, dropLoad, string.Join(",", BombDef.Picked), warMode, warMinutes, warIn.ToString("0", ci), gangAuto, roam, roamIn.ToString("0", ci), grow, growIn.ToString("0", ci));
             // letzte Spalte: Nummer des Abenteuers, -1 = zu Hause
             lines.AddRange(Everyone.Select(p => { int trip = advs.FindIndex(a => a.Party.Contains(p)); return string.Join("\t", p.Kind.Id, p.Name.Replace('\t', ' '), p.Food.ToString("0.00", ci), p.Joy.ToString("0.00", ci), p.Starve.ToString("0", ci), p.Dead.Replace('\t', ' '), p.X.ToString("0", ci),
-                p.Age.ToString("0", ci), p.Main.ToArgb(), p.Pattern.ToArgb(), p.Parents.Replace('\t', ' '), p.Level, p.Xp.ToString("0.0", ci), trip >= 0, p.Hp.ToString("0.0", ci), p.GearKey, p.Home, trip); }));
-            foreach (var a in advs) lines.Add(string.Join("\t", "!adv", a.Quest.Id, a.Seed, a.T.ToString("0.0", ci), a.X.ToString("0.0", ci), a.Last.Ticks));
+                p.Age.ToString("0", ci), p.Main.ToArgb(), p.Pattern.ToArgb(), p.Parents.Replace('\t', ' '), p.Level, p.Xp.ToString("0.0", ci), trip >= 0, p.Hp.ToString("0.0", ci), p.GearKey, p.Home, trip, p.Defuse, p.Gang, p.Life.ToString("0", ci), p.Back.ToString("0", ci)); }));
+            foreach (var g in gangs) lines.Add(string.Join("\t", "!gang", g.Id, g.Name.Replace('\t', ' '), g.Color));
+            foreach (var q in plants) lines.Add(string.Join("\t", "!plant", q.Food.Id, q.X.ToString("0", ci), q.Age.ToString("0", ci)));
+            foreach (var x in Bag.Bombs) lines.Add("!bomb\t" + x.Key + "\t" + x.Value);
+            foreach (var a in advs) lines.Add(string.Join("\t", "!adv", a.Quest.Id, a.Seed, a.T.ToString("0.0", ci), a.X.ToString("0.0", ci), a.Last.Ticks, a.Own));
             foreach (var x in Bag.Foods) lines.Add("!food\t" + x.Key + "\t" + x.Value);
             foreach (var x in Bag.Items) lines.Add("!item\t" + x.Key + "\t" + x.Value);
             foreach (var x in Bag.Gear) lines.Add("!gear\t" + x.Key + "\t" + x.Value);
@@ -794,7 +819,13 @@ partial class App : ApplicationContext
                 dropMinutes = Math.Max(0, Math.Min(1440, int.Parse(head[20]))); dropIn = double.Parse(head[21], ci); breedMax = Math.Max(2, Math.Min(MaxPets, int.Parse(head[22])));
                 Cryo.Auto = bool.Parse(head[23]); Cryo.Start = Math.Max(0, Math.Min(Cryo.Starts.Length - 1, int.Parse(head[24]))); Cryo.Manual = bool.Parse(head[25]); Cryo.SkipUntil = new DateTime(long.Parse(head[26]));
             }
-            if (head.Length > 27) dropLoad = Math.Max(0, Math.Min(2, int.Parse(head[27])));
+            if (head.Length > 27) dropLoad = Math.Max(0, Math.Min(3, int.Parse(head[27])));
+            if (head.Length > 36)
+            {
+                var kinds = head[28].Split(',').Where(x => BombDef.Find(x) != null).ToList(); if (kinds.Count > 0) { BombDef.Picked.Clear(); BombDef.Picked.UnionWith(kinds); }
+                warMode = Math.Max(0, Math.Min(2, int.Parse(head[29]))); warMinutes = Math.Max(0, Math.Min(1440, int.Parse(head[30]))); warIn = Math.Max(60, double.Parse(head[31], ci));
+                gangAuto = bool.Parse(head[32]); roam = bool.Parse(head[33]); roamIn = Math.Max(120, double.Parse(head[34], ci)); grow = bool.Parse(head[35]); growIn = double.Parse(head[36], ci);
+            }
             var saved = new DateTime(long.Parse(head[3]), DateTimeKind.Utc);
             double hours = Math.Max(0, (DateTime.UtcNow - saved - Cryo.Frozen(saved.ToLocalTime(), DateTime.Now)).TotalHours);      // im Kryoschlaf wird niemand hungrig
             foreach (var l in lines.Skip(1))
@@ -803,9 +834,12 @@ partial class App : ApplicationContext
                 if (c[0] == "!food") Bag.Foods[c[1]] = int.Parse(c[2]);
                 else if (c[0] == "!item") Bag.Items[c[1]] = int.Parse(c[2]);
                 else if (c[0] == "!gear" && GearDef.Find(c[1]) != null) Bag.Gear[c[1]] = int.Parse(c[2]);
+                else if (c[0] == "!bomb" && BombDef.Find(c[1]) != null) Bag.Bombs[c[1]] = int.Parse(c[2]);
+                else if (c[0] == "!gang") { if (gangs.Count < MaxGangs) gangs.Add(new Gang { Id = int.Parse(c[1]), Name = c[2], Color = BandColors.Contains(c[3]) ? c[3][0] : 'r' }); }
+                else if (c[0] == "!plant") { var f = FoodDef.All.Find(x => x.Id == c[1]); if (f != null && plants.Count < MaxPlants) Seed(f, double.Parse(c[2], ci), double.Parse(c[3], ci)); }
                 else if (c[0] == "!log") Adventure.Log.Add(c[1]);
                 else if (c[0] == "!adv")
-                    advs.Add(new Adventure { Quest = QuestDef.All.Find(x => x.Id == c[1]) ?? QuestDef.All[0], Seed = int.Parse(c[2]), T = double.Parse(c[3], ci), X = double.Parse(c[4], ci), Last = new DateTime(long.Parse(c[5]), DateTimeKind.Utc) });
+                    advs.Add(new Adventure { Quest = QuestDef.All.Find(x => x.Id == c[1]) ?? QuestDef.All[0], Seed = int.Parse(c[2]), T = double.Parse(c[3], ci), X = double.Parse(c[4], ci), Last = new DateTime(long.Parse(c[5]), DateTimeKind.Utc), Own = c.Length > 6 && c[6] == "True" });
                 if (c[0].StartsWith("!") || c.Length < 4) continue;
                 double food = double.Parse(c[2], ci), joy = double.Parse(c[3], ci);
                 var p = AddPet(Species.Find(c[0]), c[1]);
@@ -824,6 +858,11 @@ partial class App : ApplicationContext
                     for (int i = 0; i < p.Gear.Length && i < g.Length; i++) p.Gear[i] = GearDef.Find(g[i]) != null && GearDef.Find(g[i]).Slot == i ? g[i] : null;
                 }
                 if (c.Length > 16 && p.Alive) { p.Home = Math.Max(0, Math.Min(2, int.Parse(c[16]))); p.HomeLeft = 60 + rnd.Next(120); }
+                if (c.Length > 21)
+                {
+                    p.Defuse = Math.Max(0, Math.Min(Adventure.MaxDefuse, int.Parse(c[18]))); p.Gang = int.Parse(c[19]); p.Life = Math.Max(1, Math.Min(100, double.Parse(c[20], ci)));
+                    p.Back = double.Parse(c[21], ci); if (p.Back > 0) p.Back = Math.Max(.1, p.Back - hours * 3600);
+                }
                 // Abwesenheit zaehlt nur halb und faellt nie unter 15
                 p.Food = Math.Max(Math.Min(15, food), food - hours * 10);
                 p.Joy = Math.Max(Math.Min(15, joy), joy - hours * 7);
@@ -832,12 +871,13 @@ partial class App : ApplicationContext
         catch (Exception) { /* beschaedigte Datei: mit dem weitermachen, was lesbar war */ }
         foreach (var t in travellers) if (advs.Count > 0) SendAway(t.Key, advs[Math.Max(0, Math.Min(advs.Count - 1, t.Value))]);
         advs.RemoveAll(a => a.Party.Count == 0);
+        foreach (var p in Everyone) { var g = GangOf(p); p.Gang = g == null ? 0 : g.Id; p.Band = g == null ? ' ' : g.Color; }
         frozen = Cryo.On = Cryo.Active(DateTime.Now);
     }
 
     void Quit()
     {
-        timer.Stop(); foreach (var c in crates.ToList()) if (!c.Opened) Open(c, null);      // nichts geht verloren
+        timer.Stop(); EndWar(-1, true); foreach (var c in crates.ToList()) if (!c.Opened && !c.Bomb) Open(c, null);      // nichts geht verloren
         Save(); tray.Visible = false; tray.Dispose(); ExitThread();
     }
 
@@ -865,7 +905,7 @@ static class Program
     static void Main(string[] args)
     {
 #if SHEET
-        if (args[0] == "app") { Application.EnableVisualStyles(); App.TestAll(args[1]); return; }
+        if (args[0] == "app") { Application.EnableVisualStyles(); if (args.Length > 2) App.Part = int.Parse(args[2]); App.TestAll(args[1]); return; }
         if (args[0] == "bar") { Application.EnableVisualStyles(); App.TestBar(args[1]); return; }
         if (args[0] == "leak") { Application.EnableVisualStyles(); App.TestLeak(args[1]); return; }
         if (args[0] == "speed") { Application.EnableVisualStyles(); App.TestSpeed(args[1]); return; }

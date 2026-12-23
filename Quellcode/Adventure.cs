@@ -63,7 +63,7 @@ class ItemDef
 // Gemeinsame Vorraete aller Tiere. Ein Eintrag mit 0 heisst: entdeckt, aber gerade keiner da.
 static class Bag
 {
-    public static readonly Dictionary<string, int> Foods = new Dictionary<string, int>(), Items = new Dictionary<string, int>(), Gear = new Dictionary<string, int>();
+    public static readonly Dictionary<string, int> Foods = new Dictionary<string, int>(), Items = new Dictionary<string, int>(), Gear = new Dictionary<string, int>(), Bombs = new Dictionary<string, int>();      // Bombs: entschaerfte, werden in Gefechten geworfen
     public static int Count(Dictionary<string, int> d, string id) { int n; return d.TryGetValue(id, out n) ? n : 0; }
     public static double Bonus(char kind)
     {
@@ -89,13 +89,24 @@ static class Bag
 
 class QuestDef
 {
-    public string Id, Title, Text; public int Minutes, Diff, MinLevel;    // Minutes 0 = endlos
+    public string Id, Title, Text, Gain, Boss = "Räuberboss"; public int Minutes, Diff, MinLevel;    // Minutes 0 = endlos
+    public int Rare; public char Prize = ' ';  // Mindest-Seltenheit der Beute, Prize: d Entschaerfen lernen, w Waffe, b Bomben, f Leckerbissen, x mehr Erfahrung
+    public int[] Lands;                        // nur diese Landschaften, null = alle
     public static readonly List<QuestDef> All = new List<QuestDef>
     {
-        new QuestDef { Id = "berry", Title = "Die Beerensuche", Minutes = 10, Diff = 0, MinLevel = 1, Text = "Ein kurzer Ausflug für Einsteiger. Am Ende wartet ein frecher Beerendieb." },
-        new QuestDef { Id = "collar", Title = "Das verlorene Halsband", Minutes = 30, Diff = 1, MinLevel = 3, Text = "Eine Räuberbande hat ein Halsband gestohlen. Belohnung: mindestens ein seltener Gegenstand." },
-        new QuestDef { Id = "dragon", Title = "Der Schatz am Ende der Welt", Minutes = 120, Diff = 2, MinLevel = 8, Text = "Eine lange, gefährliche Reise. Belohnung: mindestens ein epischer Gegenstand." },
-        new QuestDef { Id = "endless", Title = "Endlose Wanderung", Minutes = 0, Diff = 0, MinLevel = 1, Text = "Läuft, bis du die Tiere heimrufst. Die Gegner werden mit der Strecke stärker." },
+        new QuestDef { Id = "berry", Title = "Die Beerensuche", Minutes = 10, Diff = 0, MinLevel = 1, Gain = "Schatz und Ausrüstung", Text = "Ein kurzer Ausflug für Einsteiger. Am Ende wartet ein frecher Beerendieb." },
+        new QuestDef { Id = "collar", Title = "Das verlorene Halsband", Minutes = 30, Diff = 1, MinLevel = 3, Rare = 1, Gain = "Seltene Beute", Text = "Eine Räuberbande hat ein Halsband gestohlen. Belohnung: mindestens ein seltener Gegenstand." },
+        new QuestDef { Id = "dragon", Title = "Der Schatz am Ende der Welt", Minutes = 120, Diff = 2, MinLevel = 8, Rare = 2, Gain = "Epische Beute", Text = "Eine lange, gefährliche Reise. Belohnung: mindestens ein epischer Gegenstand." },
+        new QuestDef { Id = "endless", Title = "Endlose Wanderung", Minutes = 0, Diff = 0, MinLevel = 1, Gain = "Was unterwegs liegt", Text = "Läuft, bis du die Tiere heimrufst. Die Gegner werden mit der Strecke stärker." },
+        new QuestDef { Id = "bombs", Title = "Die Bombenschule", Minutes = 15, Diff = 0, MinLevel = 1, Prize = 'd', Boss = "Sprengmeister", Lands = new[] { 0, 2 }, Gain = "Bomben entschärfen +1", Text = "Hier lernen die Tiere, Bomben zu entschärfen. Jeder Besuch macht alle in der Gruppe eine Stufe besser, bis Stufe 5." },
+        new QuestDef { Id = "candy", Title = "Der große Zuckerraub", Minutes = 20, Diff = 0, MinLevel = 2, Prize = 'f', Boss = "Zuckerbaron", Lands = new[] { 8 }, Gain = "6 Leckerbissen", Text = "Der Zuckerbaron hortet alle Süßigkeiten. Holt sie zurück!" },
+        new QuestDef { Id = "pirates", Title = "Die Piratenbucht", Minutes = 25, Diff = 1, MinLevel = 4, Rare = 1, Prize = 'w', Boss = "Piratenkapitän", Lands = new[] { 4 }, Gain = "Seltene Waffe", Text = "Am Strand liegt ein Piratenschiff vor Anker, bis oben hin voll mit Waffen." },
+        new QuestDef { Id = "mine", Title = "Die Kristallmine", Minutes = 30, Diff = 1, MinLevel = 5, Rare = 1, Prize = 'x', Boss = "Minenkönig", Lands = new[] { 5 }, Gain = "Dreifache Erfahrung", Text = "Tief unter der Erde funkelt es. Wer hier durchkommt, ist danach deutlich stärker." },
+        new QuestDef { Id = "arsenal", Title = "Das geheime Waffenlager", Minutes = 40, Diff = 1, MinLevel = 6, Rare = 1, Prize = 'b', Boss = "Waffenschieber", Lands = new[] { 1, 2 }, Gain = "Waffe und 5 Bomben", Text = "Irgendwo zwischen Wald und Wüste lagern Waffen und Bomben. Die Bomben werfen eure Tiere danach in Gefechten." },
+        new QuestDef { Id = "ghosts", Title = "Die Geisternacht", Minutes = 45, Diff = 1, MinLevel = 7, Rare = 1, Prize = 'x', Boss = "Geisterfürst", Lands = new[] { 7 }, Gain = "Seltene Beute, viel Erfahrung", Text = "Im Spukwald ist seit Tagen niemand mehr gesehen worden. Traut ihr euch hinein?" },
+        new QuestDef { Id = "summit", Title = "Expedition zum Eisgipfel", Minutes = 60, Diff = 2, MinLevel = 9, Rare = 2, Prize = 'f', Boss = "Frostriese", Lands = new[] { 3 }, Gain = "Epische Beute, 6 Leckerbissen", Text = "Eine Stunde durch Schnee und Eis. Oben wartet der Frostriese." },
+        new QuestDef { Id = "volcano", Title = "Im Herzen des Vulkans", Minutes = 90, Diff = 2, MinLevel = 12, Rare = 2, Prize = 'w', Boss = "Lavafürst", Lands = new[] { 6 }, Gain = "Epische Beute und epische Waffe", Text = "Nur für erfahrene Gruppen. Der Lavafürst schmiedet die besten Waffen der Welt." },
+        new QuestDef { Id = "worldtour", Title = "Die große Weltreise", Minutes = 240, Diff = 2, MinLevel = 15, Rare = 3, Prize = 'x', Boss = "Weltenwächter", Gain = "Legendäre Beute", Text = "Vier Stunden durch alle Länder. Am Ende wartet eine legendäre Belohnung." },
     };
 }
 
@@ -130,12 +141,14 @@ class Adventure
     double nextX = double.NaN, eatCool; bool rewarded;
     readonly Random rnd = new Random();
 
-    public static int BiomeAt(int seed, double x)
+    public static int BiomeAt(int seed, double x, int[] lands = null)
     {
-        int seg = (int)Math.Floor(x / Segment), n = BiomeNames.Length, b = 0, prev = -1;
+        int seg = (int)Math.Floor(x / Segment), n = lands != null ? lands.Length : BiomeNames.Length, b = 0, prev = -1;
         for (int i = seg - 1; i <= seg; i++) { b = (int)(Scene.Hash(seed + i * 7) % (uint)n); if (b == prev) b = (b + 1) % n; prev = b; }
-        return b;
+        return lands != null ? lands[b] : b;
     }
+    public bool Own;                 // die Tiere sind selbst losgezogen: die Kaempfe laufen von allein
+    public const int MaxDefuse = 5;
 
     public static double MaxHp(Pet p) { return (22 + 8 * p.Level) * (1 + Bag.Stat(p, 'h') / 100); }
     public static double Attack(Pet p) { return (4 + 2 * p.Level) * (1 + Bag.Stat(p, 'a') / 100); }
@@ -241,7 +254,7 @@ class Adventure
         var k = Kin(); double avg = Average;
         int lv = Math.Max(1, (int)Math.Round(avg * (.75 + rnd.NextDouble() * .3)) + Quest.Diff + (Quest.Minutes == 0 ? (int)(X / 9000) : 0));
         double hp = (12 + 9 * lv) * (boss ? 1.8 * Party.Count : 1);
-        var f = new Foe { Kind = k, Look = k.Tinted(Scene.C(Dark[rnd.Next(Dark.Length)]), Color.Empty), Boss = boss, Level = lv, Hp = hp, Max = hp, Name = (boss ? "Räuberboss " : "Räuber-") + k.Title };
+        var f = new Foe { Kind = k, Look = k.Tinted(Scene.C(Dark[rnd.Next(Dark.Length)]), Color.Empty), Boss = boss, Level = lv, Hp = hp, Max = hp, Name = (boss ? Quest.Boss + " " : "Räuber-") + k.Title };
         if (boss) f.Gear = new[] { rnd.Next(2) == 0 ? "pirate" : "crown", null, "chain", BossWeapons[rnd.Next(BossWeapons.Length)] };      // Raeuber tragen, was sie erbeutet haben
         else if (rnd.Next(100) < 40) f.Gear = new[] { null, rnd.Next(2) == 0 ? "patch" : "mask", rnd.Next(2) == 0 ? "bandana" : null, rnd.Next(100) < 50 ? FoeWeapons[rnd.Next(FoeWeapons.Length)] : null };
         else if (rnd.Next(100) < 30) f.Gear = new[] { null, null, null, FoeWeapons[rnd.Next(FoeWeapons.Length)] };
@@ -268,7 +281,7 @@ class Adventure
 
     FoodDef RandomFood(double x)
     {
-        double luck = 1 + Luck / 100, r = rnd.NextDouble(); int b = BiomeAt(Seed, x);
+        double luck = 1 + Luck / 100, r = rnd.NextDouble(); int b = BiomeAt(Seed, x, Quest.Lands);
         int rare = r < .008 * luck ? 2 : r < .16 * luck ? 1 : 0;
         var list = FoodDef.All.Where(f => f.Rare == rare && (rare == 2 || f.Biome == b)).ToList();
         return list[rnd.Next(list.Count)];
@@ -280,7 +293,7 @@ class Adventure
         return Math.Max(min, r < .005 * luck ? 3 : r < .04 * luck ? 2 : r < .25 * luck ? 1 : 0);
     }
     ItemDef RandomItem(int min) { int rare = RandomRare(min); var list = ItemDef.All.Where(i => i.Rare == rare).ToList(); return list[rnd.Next(list.Count)]; }
-    GearDef RandomGear(int min) { int rare = RandomRare(min); var list = GearDef.All.Where(i => i.Rare == rare).ToList(); return list[rnd.Next(list.Count)]; }
+    GearDef RandomGear(int min, bool weapon = false) { int rare = RandomRare(min); var list = GearDef.All.Where(i => i.Rare == rare && (!weapon || i.Slot == 3)).ToList(); return list[rnd.Next(list.Count)]; }
 
     void Take(FoodDef f)
     {
@@ -534,9 +547,21 @@ class Adventure
         {
             if (PhaseT > 1.5 && !rewarded)
             {
-                rewarded = true; int min = Quest.Id == "dragon" ? 2 : Quest.Id == "collar" ? 1 : 0;
-                Take(RandomItem(min)); Take(RandomGear(min));
-                Take(RandomFood(X)); foreach (var p in Party) Reward(p, Quest.Minutes * 2);
+                rewarded = true; int min = Quest.Rare;
+                Take(RandomItem(min)); Take(RandomGear(min, Quest.Prize == 'w' || Quest.Prize == 'b'));
+                Take(RandomFood(X)); foreach (var p in Party) Reward(p, Quest.Minutes * (Quest.Prize == 'x' ? 6 : 2));
+                if (Quest.Prize == 'f') for (int i = 0; i < 6; i++) { var list = FoodDef.All.Where(f => f.Rare == 1).ToList(); Take(list[rnd.Next(list.Count)]); }
+                if (Quest.Prize == 'b')
+                {
+                    var got = Enumerable.Range(0, 5).Select(i => BombDef.All[rnd.Next(BombDef.All.Count - 1)]).ToList();      // die letzte, Konfetti, taugt nicht zum Kaempfen
+                    foreach (var b in got) Bag.Bombs[b.Id] = Math.Min(99, Bag.Count(Bag.Bombs, b.Id) + 1);
+                    Say("Bomben erbeutet: " + string.Join(", ", got.GroupBy(b => b).Select(g => g.Count() + "× " + g.Key.Title)));
+                }
+                if (Quest.Prize == 'd') foreach (var p in Party.Where(p => p.Defuse < MaxDefuse))
+                {
+                    p.Defuse++; p.Show('h', 3); Say(p.Name + (p.Defuse == 1 ? " kann jetzt Bomben entschärfen!" : " entschärft Bomben jetzt auf Stufe " + p.Defuse + "."));
+                    Float("Entschärfen " + p.Defuse + "!", HeroX(Party.IndexOf(p)), Color.LightSkyBlue);
+                }
             }
             if (PhaseT > 5) { Say("Abenteuer geschafft: " + Quest.Title); Done = true; }
             return;
